@@ -132,6 +132,7 @@ jobs:
               -D_FORTIFY_SOURCE=2 -D__ANDROID_API__=21 -D_FILE_OFFSET_BITS=64 \
               "-ffile-prefix-map=${BUILD_ROOT}=/src" \
               "-ffile-prefix-map=${ANDROID_NDK_ROOT}=/ndk"
+            python3 -c 'import pathlib; p=pathlib.Path("util/mkbuildinf.pl"); t=p.read_text(); assert "use strict;" in t; p.write_text(t.replace("use strict;", "use strict;\nfor (@ARGV) { s#\\Q$ENV{BUILD_ROOT}\\E#/src#g; s#\\Q$ENV{ANDROID_NDK_ROOT}\\E#/ndk#g; }", 1))'
             make -j"$(nproc)" build_libs
             mkdir -p "${JNI_DIR}/android-libs/${abi}"
             cp libcrypto.a "${JNI_DIR}/android-libs/${abi}/"
@@ -205,7 +206,7 @@ jobs:
           android_mk.write_text(mk_text)
 
           # 2. Ensure Application.mk keeps 16 KiB page-size alignment and 64-bit ABIs if present.
-          app_mk = jni_dir / "Application.mk"
+          app_mk = jni_dir.parent / "Application.mk"
           if app_mk.is_file():
               app_text = app_mk.read_text()
               if re.search(r"^APP_ABI\s*:?=", app_text, re.M):
@@ -213,7 +214,9 @@ jobs:
               else:
                   app_text += "\nAPP_ABI := arm64-v8a x86_64\n"
               if "-Wl,-z,max-page-size=16384" not in app_text:
-                  app_text += "\nAPP_LDFLAGS += -Wl,-z,max-page-size=16384\n"
+                  app_text += "\nAPP_LDFLAGS += -Wl,-z,max-page-size=16384 -Wl,--build-id=none\n"
+              app_text += f"APP_CFLAGS += -ffile-prefix-map={build_root}=/src -ffile-prefix-map={ndk_root}=/ndk\n"
+              app_text += f"APP_CPPFLAGS += -ffile-prefix-map={build_root}=/src -ffile-prefix-map={ndk_root}=/ndk\n"
               app_mk.write_text(app_text)
 
           # 3. Restrict ABIs to arm64-v8a and x86_64 and pin NDK version in sqlcipher/build.gradle
@@ -340,7 +343,7 @@ jobs:
               for lib in sorted(expected_libs):
                   data = aar.read(lib)
                   if any(fp in data for fp in forbidden_paths):
-                      sys.exit(f"Build path leaked into {lib}")
+                      hit = next(fp for fp in forbidden_paths if fp in data); i = data.index(hit); sys.exit(f"Build path leaked into {lib}: {data[max(0,i-20):i+80]!r}")
                   with tempfile.NamedTemporaryFile() as tmp:
                       tmp.write(data)
                       tmp.flush()
