@@ -1,0 +1,532 @@
+#!/usr/bin/env python3
+"""Build and package one private candidate. No publishing, device access or Firebase calls."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+try:
+    import owner_signing as owner
+    from owner_signing import DEBUG as _OWNER_DEBUG, pin as _owner_pin, require
+except ImportError:
+    owner = None
+    _OWNER_DEBUG = set()
+
+    def require(ok, reason):
+        if not ok:
+            raise SystemExit(reason)
+
+    _owner_pin = None
+
+
+def _env_blocked_certs():
+    raw = os.environ.get("IC_BLOCKED_CERT_SHA256S", "")
+    return {item.strip().lower() for item in re.split(r"[\s,]+", raw) if item.strip()}
+
+
+DEBUG = _OWNER_DEBUG | _env_blocked_certs()
+
+
+def pin(value):
+    if _owner_pin is not None:
+        _owner_pin(value)
+    require(value and re.fullmatch("[a-f0-9]{64}", value) and value not in (DEBUG | _env_blocked_certs()),
+            "Expected a trusted production certificate SHA-256. Blocked debug identities are rejected.")
+    return value
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TC = ROOT / ".local-toolchain"
+OUT = ROOT / "app/build/outputs"
+DEFAULT_PACKAGE = "com.innercircle.app"
+PACKAGE = os.environ.get("IC_APP_ID", "").strip() or DEFAULT_PACKAGE
+BUNDLETOOL = TC / "bundletool-all-1.18.3.jar"
+DISABLED = ROOT / "build-outputs/owner-prep"
+VERSION, CODE = "1.0.1", 12
+BASE = f"InnerCircle-{VERSION}"
+TARGET = ROOT / f"build-outputs/{VERSION}-{CODE}"
+INACTIVE = BASE + "-DISABLED"
+PROOF = "update-proof-11"
+PROJECT = os.environ.get("IC_EXPECTED_PROJECT_ID", "").strip() or None
+CERT = os.environ.get("IC_SIGNER_CERT_SHA256", "").strip().lower() or None
+CLIENT_FILE = os.environ.get("IC_CLIENT_FILE", "").strip() or None
+LOCKED = BASE + "-LOCKED"
+WORK = TARGET / "candidate-work"
+UNSIGNED = TARGET / "candidate-unsigned"
+SIGNED = TARGET / "candidate-signed"
+SUITES = {"com.example.firebase.ProductionEndpointsTest": 3, "com.example.LegalNoticesTest": 6}
+
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def output(*cmd):
+    return subprocess.check_output(cmd, text=True).strip()
+
+
+def run(*cmd, **kwargs):
+    subprocess.run(cmd, check=True, **kwargs)
+
+
+def require_project():
+    require(PROJECT and re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", PROJECT)
+            and not PROJECT.startswith("demo-"),
+            "Set IC_EXPECTED_PROJECT_ID or pass --project")
+    return PROJECT
+
+
+def require_cert(cert=None):
+    value = (cert or CERT or "").strip().lower()
+    require(value, "Set IC_SIGNER_CERT_SHA256 or pass --cert")
+    return pin(value)
+
+
+def private(path):
+    f = Path(path).expanduser().resolve(strict=True)
+    require(f.is_file() and not f.is_relative_to(ROOT) and f.stat().st_uid == os.getuid()
+            and not f.stat().st_mode & 0o077, "Expected a private external file owned by this user")
+    return f
+
+
+def apk_identity(apk, cert):
+    info = output("apksigner", "verify", "--print-certs", "--verbose", apk)
+    require(re.findall(r"Signer #\d+ certificate SHA-256 digest: (\w+)", info) == [pin(cert)]
+            and "Verified using v2 scheme (APK Signature Scheme v2): true" in info
+            and "Verified using v3 scheme (APK Signature Scheme v3): true" in info, "Bad APK signer")
+    first = output("aapt", "dump", "badging", apk).splitlines()[0]
+    match = re.match(r"package: name='([^']+)' versionCode='([0-9]+)'", first)
+    require(match and match[1] == PACKAGE, "Unexpected package")
+    return int(match[2])
+
+
+def compare(old, new, cert):
+    before, after = apk_identity(old, cert), apk_identity(new, cert)
+    require(0 < before < after <= 2100000000, "Expected a strictly higher Android release code")
+    require((before, after) == (10, CODE), "Expected the real release 10 to successor comparison")
+    print(f"{PACKAGE} same signer {cert}, code {before} -> {after}. Static comparison only.")
+
+
+def transport(z, project):
+    dex = b"".join(z.read(n) for n in z.namelist() if n.endswith(".dex"))
+    require(all(x in dex for x in (b"ProductionApplication", b"identitytoolkit.googleapis.com",
+            b"securetoken.googleapis.com", b"firestore.googleapis.com", b"firebase-box:v1",
+            b"projects/"+project.encode()+b"/databases/(default)/documents")), "Missing transport")
+    pem_marker = b"BEGIN " + b"PRIVATE KEY"
+    require(not any(x in dex for x in (b"demo-inner-circle", b"key=demo-only", b"LocalTransportApplication",
+            pem_marker, b"127.0.0.1", b"Local emulator only")), "Forbidden production input")
+    disabled = project == "DISABLED"
+    require((b"key=DISABLED" in dex) == disabled and
+            bool(re.search(rb"key=AIza[A-Za-z0-9_-]{35}", dex)) != disabled, "Activation mismatch")
+
+
+def candidate_key():
+    proj = require_project()
+    client = private(CLIENT_FILE or (Path.home() / "inner-circle.client"))
+    lines = client.read_text().splitlines()
+    require(len(lines) == 2 and lines[0] == "project=" + proj
+            and re.fullmatch(r"apiKey=AIza[A-Za-z0-9_-]{35}", lines[1]), "Expected the approved client")
+    return lines[1].split("=", 1)[1].encode()
+
+
+def check(apk, aab, cert, project, locked=False):
+    modes = ["--candidate" if cert else "--candidate-unsigned"] if locked else ([] if cert else ["--unsigned"])
+    env = {**os.environ, "IC_APP_ID": PACKAGE}
+    run(ROOT / "tools/check-apk", apk, PACKAGE, str(CODE), *modes, env=env)
+    if cert:
+        apk_identity(apk, cert)
+        run("jarsigner", "-verify", aab)
+        run("java", "-Xmx128m", ROOT / "tools/VerifyBundle.java", aab, cert)
+    require(sha(BUNDLETOOL) == "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29",
+            "Unexpected bundletool")
+    tool = ("java", "-Xmx256m", "-jar", BUNDLETOOL)
+    run(*tool, "validate", "--bundle=" + str(aab), stdout=subprocess.DEVNULL)
+    config = json.loads(output(*tool, "dump", "config", "--bundle=" + str(aab)))
+    native_config = config["optimizations"]["uncompressNativeLibraries"]
+    require(native_config.get("enabled") and native_config.get("alignment") == "PAGE_ALIGNMENT_16K",
+            "AAB native alignment policy mismatch")
+    print("Bundle validation and 16 KiB packaging policy passed")
+    xml = ET.fromstring(output(*tool, "dump", "manifest", "--bundle=" + str(aab), "--module=base"))
+    android = "{http://schemas.android.com/apk/res/android}"
+    app = xml.find("application")
+    require(xml.get("package") == PACKAGE and xml.get(android + "versionCode") == str(CODE)
+            and xml.get(android + "versionName") == VERSION and app.get(android + "allowBackup") == "false"
+            and app.get(android + "debuggable", "false") == "false"
+            and app.get(android + "networkSecurityConfig") == "@xml/production_network"
+            and app.get(android + "fullBackupContent") == "@xml/backup_rules"
+            and app.get(android + "dataExtractionRules") == "@xml/data_extraction_rules"
+            and app.get(android + "usesCleartextTraffic") == "false"
+            and app.get(android + "name") == "com.example.firebase.ProductionApplication", "AAB manifest mismatch")
+    perms = {p.get(android + "name") for p in xml.findall("uses-permission")}
+    apk_perms = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'",
+                               output("aapt", "dump", "badging", apk), re.M))
+    require(perms == apk_perms, "AAB permissions mismatch")
+    with ZipFile(apk) as package, ZipFile(aab) as bundle:
+        require(not bundle.testzip() and len(bundle.namelist()) == len(set(bundle.namelist())), "Damaged AAB")
+        if not cert:
+            require(not any(n.upper().endswith((".RSA", ".EC", ".DSA", ".SF")) for n in bundle.namelist()),
+                    "Unexpected bundle signature")
+        native = {n for n in package.namelist() if n.endswith(".so")}
+        require(native == {n.removeprefix("base/") for n in bundle.namelist() if n.endswith(".so")},
+                "AAB libraries differ")
+        for name in native | {n for n in package.namelist() if n.startswith("assets/")}:
+            entry = ("BUNDLE-METADATA/com.android.tools.build.profiles/" + Path(name).name
+                     if name.startswith("assets/dexopt/") else "base/" + name)
+            require(package.read(name) == bundle.read(entry), "Bundle input mismatch " + name)
+        for z in (package, bundle):
+            transport(z, project)
+            if locked:
+                dex = b"".join(z.read(n) for n in z.namelist() if n.endswith(".dex"))
+                key = candidate_key()
+                expected_project = require_project()
+                require(project == expected_project and "android.permission.INTERNET" not in perms
+                        and b"Production transport locked" in dex
+                        and all(route + key in dex for route in (b"/v1/accounts:signUp?key=", b"/v1/token?key="))
+                        and set(re.findall(rb"key=(AIza[A-Za-z0-9_-]{35})", dex)) == {key},
+                        "Candidate must contain the approved client, locked endpoints and no INTERNET")
+    network_policy(apk)
+
+
+def network_policy(apk):
+    resources = output("aapt", "dump", "--values", "resources", apk)
+    path = re.search(r"resource (0x[0-9a-f]+) [^ ]+:xml/production_network: t=0x03[^\n]*\n\s*\(string8?\) \x22(res/[^\s\u0022]+\.xml)", resources, re.S)
+    require(path, "Cannot locate production network policy")
+    manifest = output("aapt", "dump", "xmltree", apk, "AndroidManifest.xml")
+    require(re.search(r"android:networkSecurityConfig[^=]*=@" + path[1] + "$", manifest, re.M),
+            "Manifest does not select the production policy")
+    policy = output("aapt", "dump", "xmltree", apk, path[2])
+    require(re.findall(r"E: ([\w-]+)", policy) ==
+            ["network-security-config", "base-config", "trust-anchors", "certificates"]
+            and re.search(r"cleartextTrafficPermitted.*0x0$", policy, re.M) and '"system"' in policy,
+            "Unexpected network policy")
+    print(policy)
+
+
+def check_proof(apk, signed):
+    env = {**os.environ, "IC_APP_ID": PACKAGE}
+    run(ROOT / "tools/check-apk", apk, PACKAGE, "11", *([] if signed else ["--unsigned"]), env=env)
+    with ZipFile(apk) as z:
+        transport(z, "DISABLED")
+    network_policy(apk)
+
+
+def verify_signed(directory, cert, project):
+    disabled = project == "DISABLED"
+    base = INACTIVE if disabled else BASE
+    apk = directory / (base + ".apk")
+    check(apk, directory / (base + ".aab"), pin(cert), project)
+    if disabled:
+        proof = directory / (PROOF + "-DISABLED.apk")
+        check_proof(proof, True)
+        compare(apk, proof, cert)
+
+
+def verify_inputs(directory):
+    lock = (ROOT / "release/disabled.sha256").read_text().strip()
+    require(sha(directory / "SHA256SUMS") == lock, "Wrong disabled archive. Do not sign.")
+    run("sha256sum", "--check", "--quiet", "SHA256SUMS", cwd=directory)
+    return lock
+
+
+def sign_disabled(directory, args):
+    require(owner is not None, "Local signing module owner_signing.py is required")
+    unsigned = DISABLED / "unsigned"
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        inputs = Path(tmp) / "unsigned"
+        shutil.copytree(unsigned, inputs)
+        lock = verify_inputs(inputs)
+        pairs = [(inputs / (INACTIVE + "-unsigned" + ext), directory / (INACTIVE + ext)) for ext in (".apk", ".aab")]
+        pairs.append((inputs / (PROOF + "-unsigned.apk"), directory / (PROOF + "-DISABLED.apk")))
+        check(pairs[0][0], pairs[1][0], None, "DISABLED")
+        check_proof(pairs[2][0], False)
+        cert = owner.sign(pairs, args.cert, create=args.action == "init-sign")
+        verify_signed(directory, cert, "DISABLED")
+        source = (inputs / "BUILD.txt").read_text().replace("Certificate UNSIGNED", "Input certificate UNSIGNED")
+        (directory / "BUILD.txt").write_text(source +
+            f"Signed from disabled archive SHA256SUMS {lock}\nSigning revision {output('git', 'rev-parse', 'HEAD')}\n"
+            f"Signed certificate SHA-256 {cert}\nStatic APK comparison 10 -> 11 passed. No installation.\n"
+            "DISABLED. No live access, installation or distribution. Code 11 is comparison only.\n")
+
+
+def verify_tests(tests):
+    for suite, minimum in SUITES.items():
+        path = tests / f"TEST-{suite}.xml"
+        require(path.is_file(), f"Missing {suite} results")
+        report = ET.parse(path).getroot()
+        cases = report.findall("testcase")
+        require(report.get("name") == suite and report.get("tests") == str(len(cases))
+                and len({case.get("name") for case in cases if case.get("name")}) >= minimum
+                and all(report.get(k) == "0" for k in ("failures", "errors", "skipped"))
+                and not any(case.find(k) is not None for case in cases for k in ("failure", "error", "skipped")),
+                f"Incomplete {suite} results")
+
+
+def build(directory, args, project):
+    live = project != "DISABLED"
+    rev = output("git", "rev-parse", "HEAD")
+    mode = "activate" if live else "prepare"
+    if args.action != "stage":
+        gradle_props = ["-PproductionMode=" + mode, "-PIC_APP_ID=" + PACKAGE]
+        if live:
+            gradle_props.append("-PIC_EXPECTED_PROJECT_ID=" + project)
+        run(ROOT / "host-build", "--offline", *gradle_props, ":app:productionInputs",
+            ":app:testProductionUnitTest", *(arg for suite in SUITES for arg in ("--tests", suite)),
+            ":app:assembleProduction", ":app:bundleProduction")
+    verify_tests(ROOT / "app/build/test-results/testProductionUnitTest")
+    apk = OUT / "apk/production/app-production-unsigned.apk"
+    aab = OUT / "bundle/production/app-production.aab"
+    check(apk, aab, None, project)
+    if live:
+        require(owner is not None, "Local signing module owner_signing.py is required")
+        owner.sign([(f, directory / (BASE + f.suffix)) for f in (apk, aab)], args.cert)
+        verify_signed(directory, args.cert, project)
+    else:
+        for f in (apk, aab):
+            shutil.copyfile(f, directory / (INACTIVE + "-unsigned" + f.suffix))
+        if args.proof:
+            proof = directory / (PROOF + "-unsigned.apk")
+            shutil.copyfile(args.proof, proof)
+            check_proof(proof, False)
+    run(ROOT / "tools/package-source", directory, rev)
+    run(ROOT / "tools/source-supplement", directory / "Source-candidate.zip", directory / "Source-supplement.zip")
+    shutil.copytree(OUT / "mapping/production", directory / "private-mapping")
+    shutil.copytree(ROOT / "app/build/test-results/testProductionUnitTest", directory / "private-tests",
+                    ignore=shutil.ignore_patterns("binary"))
+    (directory / "BUILD.txt").write_text(f"Revision {rev}\n{VERSION} ({CODE}) {PACKAGE}\nMode {mode}\n"
+        f"Project {project}\nCertificate {args.cert if live else 'UNSIGNED'}\nPRIVATE. Pending approval.\n")
+
+
+def candidate_files(path, signed=False):
+    suffix = "" if signed else "-unsigned"
+    return [path / (LOCKED + suffix + ext) for ext in (".apk", ".aab")]
+
+
+def deployment_kit(directory):
+    owner_tool = ROOT / "tools/firebase-owner"
+    if owner_tool.is_file():
+        settings = runpy.run_path(str(owner_tool))
+        proj = PROJECT or settings["PROJECT"]
+        require(settings["PROJECT"] == proj, "Wrong Firebase project")
+        pins = {**settings["FILES"], "firestore.rules": settings["MAILBOX_RULES"]}
+        number = os.environ.get("IC_FIREBASE_PROJECT_NUMBER") or settings["NUMBER"]
+        region = os.environ.get("IC_FIREBASE_REGION") or settings["REGION"]
+        android_id = os.environ.get("IC_FIREBASE_ANDROID_APP_ID") or settings["ANDROID_ID"]
+    else:
+        proj = require_project()
+        pins = {
+            "production/locked.rules": sha(ROOT / "firebase/production/locked.rules"),
+            "firestore.indexes.json": sha(ROOT / "firebase/firestore.indexes.json"),
+            "firestore.rules": sha(ROOT / "firebase/firestore.rules"),
+        }
+        number = os.environ.get("IC_FIREBASE_PROJECT_NUMBER", "")
+        region = os.environ.get("IC_FIREBASE_REGION", "")
+        android_id = os.environ.get("IC_FIREBASE_ANDROID_APP_ID", "")
+    kit = directory / "deployment"
+    kit.mkdir()
+    for name, digest in pins.items():
+        src = ROOT / "firebase" / name
+        require(sha(src) == digest, "Unexpected deployment input")
+        shutil.copyfile(src, kit / src.name)
+    for mode, rules in (("locked", "locked.rules"), ("after-approval", "firestore.rules")):
+        spec = {"firestore": {"database": "(default)", "rules": rules, "indexes": "firestore.indexes.json"}}
+        (kit / (mode + ".firebase.json")).write_text(json.dumps(spec, indent=2) + "\n")
+    (kit / "target.json").write_text(json.dumps({
+        "project": proj, "projectNumber": number, "location": region,
+        "package": PACKAGE, "androidAppId": android_id, "certificateSha256": CERT or "",
+        "versionCode": CODE, "version": VERSION, "auth": "anonymous", "billing": False,
+        "database": "(default)", "edition": "STANDARD", "type": "FIRESTORE_NATIVE",
+        "rulesNow": "locked.rules", "rulesAfterApproval": "firestore.rules"
+    }, indent=2) + "\n")
+
+
+def stage_candidate(directory):
+    proj = require_project()
+    rev = output("git", "rev-parse", "HEAD")
+    built = (WORK / "REVISION").read_text().strip()
+    require(re.fullmatch("[0-9a-f]{40}", built), "Missing build revision")
+    run("git", "diff", "--exit-code", "--quiet", built, rev, "--", "app", "gradle", "gradlew",
+        "gradle.properties", "build.gradle.kts", "settings.gradle.kts", "host-build")
+    out = WORK / "app/build/outputs"
+    tests = WORK / "app/build/test-results/testProductionUnitTest"
+    verify_tests(tests)
+    apk, aab = candidate_files(directory)
+    shutil.copyfile(out / "apk/production/app-production-unsigned.apk", apk)
+    shutil.copyfile(out / "bundle/production/app-production.aab", aab)
+    check(apk, aab, None, proj, locked=True)
+    deployment_kit(directory)
+    run(ROOT / "tools/package-source", directory, rev, out / "production-inputs.tsv")
+    run(ROOT / "tools/source-supplement", directory / "Source-candidate.zip", directory / "Source-supplement.zip")
+    shutil.copytree(out / "mapping/production", directory / "private-mapping")
+    shutil.copytree(tests, directory / "private-tests", ignore=shutil.ignore_patterns("binary"))
+    (directory / "BUILD.txt").write_text(f"Build revision {built}\nSource and packaging revision {rev}\n"
+        f"{VERSION} ({CODE}) {PACKAGE}\nProject {proj}\nMode candidate\nCertificate UNSIGNED\n"
+        "PRIVATE. Configured but locked. No INTERNET, installation, activation or distribution.\n")
+
+
+def candidate_lock(path):
+    lock = ROOT / f"release/candidate-{VERSION}-{CODE}.sha256"
+    require(lock.is_file(), "Missing successor candidate pin. Stop before signing.")
+    expected = lock.read_text().strip()
+    require(sha(path / "SHA256SUMS") == expected, "Candidate manifest mismatch. Stop before signing.")
+    run("sha256sum", "--check", "--quiet", "SHA256SUMS", cwd=path)
+    return expected
+
+
+def verify_candidate(inputs, directory):
+    proj = require_project()
+    cert = require_cert()
+    signed = candidate_files(directory, True)
+    check(*signed, cert, proj, locked=True)
+    for source, target in zip(candidate_files(inputs), signed):
+        with ZipFile(source) as before, ZipFile(target) as after:
+            added = set(after.namelist()) - set(before.namelist())
+            require(all(re.fullmatch(r"META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA))", n, re.I) for n in added),
+                    "Unexpected signed entry")
+            for name in before.namelist():
+                if name.upper() != "META-INF/MANIFEST.MF":
+                    require(before.read(name) == after.read(name), "Signed contents differ from pinned input")
+
+
+def sign_candidate(directory):
+    require(owner is not None, "Local signing module owner_signing.py is required")
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        inputs = Path(tmp) / "inputs"
+        shutil.copytree(UNSIGNED, inputs)
+        digest = candidate_lock(inputs)
+        proj = require_project()
+        cert = require_cert()
+        sources, targets = candidate_files(inputs), candidate_files(directory, True)
+        check(*sources, None, proj, locked=True)
+        owner.sign(list(zip(sources, targets)), cert)
+        verify_candidate(inputs, directory)
+        (directory / "BUILD.txt").write_text((inputs / "BUILD.txt").read_text().replace(
+            "Certificate UNSIGNED", "Input certificate UNSIGNED") +
+            f"Input manifest SHA-256 {digest}\nSigner SHA-256 {cert}\nSigning revision {output('git', 'rev-parse', 'HEAD')}\n")
+
+
+def main():
+    global PACKAGE, PROJECT, CERT, CLIENT_FILE
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for name in ("stage-candidate", "sign-candidate", "verify-candidate"):
+        action = commands.add_parser(name, allow_abbrev=False)
+        action.add_argument("--package", default=None)
+        action.add_argument("--project", default=None)
+        action.add_argument("--cert", default=None)
+        action.add_argument("--client", default=None)
+        action.set_defaults(destination=UNSIGNED if name == "stage-candidate" else SIGNED)
+    for name in ("prepare", "stage", "init-sign", "sign-disabled", "verify-disabled",
+                 "sign", "verify", "compare", "check-inputs"):
+        action = commands.add_parser(name, allow_abbrev=False)
+        action.add_argument("--package", default=None)
+        action.add_argument("--project", default=None)
+        if name == "check-inputs":
+            continue
+        action.add_argument("destination", type=Path)
+        if name in ("prepare", "stage"):
+            action.add_argument("--proof", type=Path)
+        elif name != "init-sign":
+            action.add_argument("--cert", required=False, default=None)
+        if name == "compare":
+            action.add_argument("newer", type=Path)
+        if name in ("sign", "verify"):
+            action.add_argument("--activate", required=True)
+        if name == "sign":
+            action.add_argument("--client", required=True)
+    args = parser.parse_args()
+    if args.action in ("init-sign", "sign-disabled", "verify-disabled", "check-inputs") or getattr(args, "proof", None):
+        parser.error("The old disabled archive, code 11 proof and key creation are retired for this successor.")
+    PACKAGE = (args.package or os.environ.get("IC_APP_ID") or DEFAULT_PACKAGE).strip()
+    PROJECT = (args.project or os.environ.get("IC_EXPECTED_PROJECT_ID") or "").strip() or None
+    CERT = ((getattr(args, "cert", None) or os.environ.get("IC_SIGNER_CERT_SHA256") or "").strip().lower()) or None
+    CLIENT_FILE = (getattr(args, "client", None) or os.environ.get("IC_CLIENT_FILE") or "").strip() or None
+    os.umask(0o077)
+    os.chdir(ROOT)
+    if (TC / "jdk21").is_dir():
+        os.environ["JAVA_HOME"] = str(TC / "jdk21")
+    if (TC / "sdk").is_dir():
+        os.environ["ANDROID_HOME"] = str(TC / "sdk")
+    extra_path = [p for p in (TC / "jdk21/bin", TC / "sdk/build-tools/36.0.0") if p.is_dir()]
+    if extra_path:
+        os.environ["PATH"] = ":".join(str(p) for p in extra_path) + ":" + os.environ["PATH"]
+    for key in ("IC_CLIENT_FILE", "IC_ACTIVATE_PROJECT", "STORE_PASSWORD", "KEY_PASSWORD", "KEYSTORE_PATH",
+                "KEY_ALIAS", "DEBUG_KEYSTORE_PATH", "DEBUG_KEY_ALIAS", "DEBUG_STORE_PASSWORD", "DEBUG_KEY_PASSWORD"):
+        os.environ.pop(key, None)
+    if (ROOT / ".inner-circle-git").is_dir():
+        os.environ.update(GIT_DIR=str(ROOT / ".inner-circle-git"), GIT_WORK_TREE=str(ROOT))
+    if args.action == "check-inputs":
+        print("Verified disabled input manifest", verify_inputs(DISABLED / "unsigned"))
+        return
+    dest = args.destination.resolve()
+    if args.action == "verify-candidate":
+        candidate_lock(UNSIGNED)
+        run("sha256sum", "--check", "SHA256SUMS", cwd=dest)
+        verify_candidate(UNSIGNED, dest)
+        return
+    if args.action == "compare":
+        compare(dest, args.newer, require_cert(args.cert))
+        return
+    if hasattr(args, "cert") and args.cert:
+        pin(args.cert)
+    elif args.action in ("sign", "verify"):
+        args.cert = require_cert()
+    else:
+        args.cert = CERT
+    project = "DISABLED"
+    if args.action in ("sign", "verify"):
+        project = args.activate
+        expected_project = require_project()
+        expected_cert = require_cert(args.cert)
+        require(project == expected_project and args.cert == expected_cert,
+                "Supply the authorised project and permanent signer")
+    if args.action in ("verify", "verify-disabled"):
+        run("sha256sum", "--check", "SHA256SUMS", cwd=dest)
+        verify_signed(dest, args.cert, project)
+        return
+    if args.action in ("init-sign", "sign-disabled", "sign", "sign-candidate"):
+        require(owner is not None, "Local signing module owner_signing.py is required for signing")
+        owner.terminal()
+    if args.action == "sign":
+        os.environ.update(
+            IC_CLIENT_FILE=str(private(args.client)),
+            IC_ACTIVATE_PROJECT=project,
+            IC_EXPECTED_PROJECT_ID=project,
+            IC_APP_ID=PACKAGE,
+        )
+    require(not dest.exists() and (owner is None or not dest.is_relative_to(owner.HOME)),
+            "Choose a new, separate archive directory.")
+    require(not output("git", "status", "--porcelain", "--untracked-files=no"), "Commit changes first")
+    require(not output("git", "ls-files", "--others", "--exclude-standard", "--",
+                       "app", "gradle", "tools", "release", "firebase"), "Untracked build inputs")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as work:
+        directory = Path(work)
+        if args.action == "stage-candidate":
+            stage_candidate(directory)
+        elif args.action == "sign-candidate":
+            sign_candidate(directory)
+        elif args.action in ("init-sign", "sign-disabled"):
+            sign_disabled(directory, args)
+        else:
+            build(directory, args, project)
+        with (directory / "SHA256SUMS").open("w") as sums:
+            for f in sorted(directory.rglob("*")):
+                if f.is_file() and f.name != "SHA256SUMS":
+                    sums.write(f"{sha(f)}  {f.relative_to(directory)}\n")
+        run("sha256sum", "--check", "--quiet", "SHA256SUMS", cwd=directory)
+        directory.rename(dest)
+    print("Private candidate verified and archived", dest)
+    print((dest / "SHA256SUMS").read_text(), end="")
+
+
+if __name__ == "__main__":
+    main()

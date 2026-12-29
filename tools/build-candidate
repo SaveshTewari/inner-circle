@@ -1,0 +1,77 @@
+#!/bin/bash
+# Offline, configured but locked. Never sign, install, deploy or accept activation flags.
+set -euo pipefail
+umask 077
+
+client_file="${IC_CLIENT_FILE:-$HOME/inner-circle.client}"
+expected_project="${IC_EXPECTED_PROJECT_ID:-}"
+app_id="${IC_APP_ID:-com.innercircle.app}"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --client)
+            [[ $# -ge 2 ]] || { echo "Missing value for --client" >&2; exit 2; }
+            client_file="$2"
+            shift 2
+            ;;
+        --project)
+            [[ $# -ge 2 ]] || { echo "Missing value for --project" >&2; exit 2; }
+            expected_project="$2"
+            shift 2
+            ;;
+        --package|--app-id)
+            [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 2; }
+            app_id="$2"
+            shift 2
+            ;;
+        *)
+            echo "Usage: tools/build-candidate [--client FILE] [--project PROJECT_ID] [--package APP_ID]" >&2
+            exit 2
+            ;;
+    esac
+done
+
+[[ -n "$expected_project" ]] || { echo "Set IC_EXPECTED_PROJECT_ID or pass --project" >&2; exit 1; }
+
+cd "$(dirname "$0")/.."
+root=$PWD
+if [[ -d .inner-circle-git ]]; then
+    export GIT_DIR="$root/.inner-circle-git" GIT_WORK_TREE="$root"
+fi
+git diff --exit-code --quiet HEAD
+unset IC_ACTIVATE_PROJECT KEYSTORE_PATH KEY_ALIAS KEY_PASSWORD STORE_PASSWORD \
+      DEBUG_KEYSTORE_PATH DEBUG_KEY_ALIAS DEBUG_KEY_PASSWORD DEBUG_STORE_PASSWORD
+export IC_CLIENT_FILE="$client_file"
+export IC_EXPECTED_PROJECT_ID="$expected_project"
+export IC_APP_ID="$app_id"
+
+[[ -f "$IC_CLIENT_FILE" && ! -L "$IC_CLIENT_FILE" && -O "$IC_CLIENT_FILE" &&
+   $(stat -c %a "$IC_CLIENT_FILE") == 600 ]] || { echo "Check private client file" >&2; exit 1; }
+
+work="$root/build-outputs/1.0.1-12/candidate-work"
+mkdir -p "$(dirname "$work")"
+mkdir -m 700 "$work"
+git rev-parse HEAD > "$work/REVISION"
+git archive HEAD -- app gradle gradlew gradle.properties build.gradle.kts settings.gradle.kts host-build |
+    tar xf - -C "$work"
+(
+    unset GIT_DIR GIT_WORK_TREE
+    cd "$work"
+    ln -s "$root/.gradle" .gradle
+    mkdir .local-toolchain
+    for component in jdk21 sdk gradle-9.3.1 signal; do
+        ln -s "$root/.local-toolchain/$component" ".local-toolchain/$component"
+    done
+    if [[ -d "$root/.local-toolchain/sqlcipher" ]]; then
+        ln -s "$root/.local-toolchain/sqlcipher" ".local-toolchain/sqlcipher"
+    fi
+    ./host-build --offline --no-build-cache --no-daemon \
+        -PproductionMode=candidate \
+        -PIC_APP_ID="$IC_APP_ID" \
+        -PIC_EXPECTED_PROJECT_ID="$IC_EXPECTED_PROJECT_ID" \
+        :app:productionInputs :app:testProductionUnitTest \
+        --tests com.example.firebase.ProductionEndpointsTest \
+        --tests com.example.LegalNoticesTest \
+        :app:assembleProduction :app:bundleProduction >build.log 2>&1
+)
+exec tools/release stage-candidate --package "$IC_APP_ID" --project "$IC_EXPECTED_PROJECT_ID" --client "$IC_CLIENT_FILE"

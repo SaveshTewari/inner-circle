@@ -1,0 +1,155 @@
+#!/bin/bash
+# Run against locally built app APKs. Test runner permissions differ.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+export JAVA_HOME="${JAVA_HOME:-$root/.local-toolchain/jdk21}"
+export PATH="$JAVA_HOME/bin:${ANDROID_HOME:-$root/.local-toolchain/sdk}/build-tools/36.0.0:$PATH"
+
+preview_cert="${IC_PREVIEW_CERT_SHA256:-}"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --preview-cert)
+            [[ $# -ge 2 ]] || { echo "Missing value for --preview-cert" >&2; exit 2; }
+            preview_cert="$2"
+            shift 2
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+apk=${1:?Supply APK path}
+expected=${2:?Supply expected package ID}
+if [[ ${3:-} == 12 && ( ${4:-} == --unsigned || ${4:-} == --candidate-unsigned ) ]]; then
+    if apksigner verify "$apk" >/dev/null 2>&1; then echo "Expected unsigned input"; exit 1; fi
+else
+    apksigner verify --verbose --print-certs "$apk"
+fi
+zipalign -c -P 16 4 "$apk"
+sha256sum "$apk"
+IC_PREVIEW_CERT_SHA256="$preview_cert" python3 - "$apk" "$expected" "${3:-2}" "$root" "${4:-}" <<'PY'
+import os, re, subprocess, sys, tempfile, zipfile
+from pathlib import Path
+apk, package, version, root, mode = sys.argv[1:]
+root = Path(root)
+production = version == "12"
+locked = mode in ("--candidate", "--candidate-unsigned")
+expected_app_id = os.environ.get("IC_APP_ID", "").strip()
+preview_cert = os.environ.get("IC_PREVIEW_CERT_SHA256", "").strip().lower()
+pkg_pattern = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+if not pkg_pattern.fullmatch(package):
+    sys.exit("Invalid package ID")
+if (locked or mode == "--live") and not production:
+    sys.exit("Expected the code 12 successor")
+if production:
+    if expected_app_id and package != expected_app_id:
+        sys.exit("Wrong production package")
+    if package.endswith((".firebaselocal", ".pairingpreview", ".vaultverification")):
+        sys.exit("Production package cannot use a test suffix")
+name = "1.0.1" if production else "1.0.0-rc01" if version == "9" else f"0.{version}.0"
+if version not in ("2", "3", "4", "9", "12"):
+    sys.exit("Unexpected stage")
+manifest = subprocess.check_output(["aapt", "dump", "badging", apk], text=True)
+print(manifest.splitlines()[0])
+if not manifest.startswith(f"package: name='{package}' versionCode='{version}' versionName='{name}'"):
+    sys.exit("Unexpected package or version")
+permissions = set(re.findall(r"^uses-permission[^:]*: name='([^']+)'", manifest, re.M))
+print("Permissions", sorted(permissions))
+allowed = {"android.permission.CAMERA", package + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
+local = package.endswith(".firebaselocal")
+if local and expected_app_id and package != expected_app_id + ".firebaselocal":
+    sys.exit("Wrong local transport package")
+if version == "9" or production:
+    if local or (production and not locked):
+        allowed.add("android.permission.INTERNET")
+    allowed.update("android.permission." + p for p in
+                   ("POST_NOTIFICATIONS", "WAKE_LOCK", "RECEIVE_BOOT_COMPLETED", "ACCESS_NETWORK_STATE"))
+    xml = subprocess.check_output(["aapt", "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
+    if (not re.search(r"android:allowBackup.*=\(type 0x12\)0x0$", xml, re.M)
+            or "android:dataExtractionRules" not in xml or "android:fullBackupContent" not in xml
+            or ("android.permission.INTERNET" in xml) != (local or (production and not locked)) or "SystemForegroundService" in xml
+            or ("android:networkSecurityConfig" in xml) != (local or production)
+            or ("com.example.firebase.LocalTransportApplication" in xml) != local
+            or "DiagnosticsReceiver" in xml or "application-debuggable" in manifest):
+        sys.exit("Unexpected backup, service or manifest configuration")
+    if production and ("com.example.firebase.ProductionApplication" not in xml or
+            not re.search(r"android:usesCleartextTraffic.*=\(type 0x12\)0x0$", xml, re.M)):
+        sys.exit("Unexpected production application or cleartext setting")
+    if local or package.endswith(".pairingpreview"):
+        signer = subprocess.check_output(["apksigner", "verify", "--print-certs", apk], text=True)
+        digests = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})", signer)
+        if not digests:
+            sys.exit("Missing preview test signer digest")
+        if preview_cert:
+            if not re.fullmatch(r"[0-9a-f]{64}", preview_cert) or digests != [preview_cert]:
+                sys.exit("Unexpected preview test signer")
+if permissions != allowed:
+    sys.exit("Unexpected permissions")
+if re.search(r"^uses-feature: name='android.hardware.camera", manifest, re.M):
+    sys.exit("Camera must be optional")
+if package.endswith(".pairingpreview") and "application-debuggable" in manifest:
+    sys.exit("Preview must have debugging disabled")
+with zipfile.ZipFile(apk) as archive:
+    if archive.testzip() or len(archive.namelist()) != len(set(archive.namelist())):
+        sys.exit("Corrupt or duplicate ZIP entries")
+    if version == "9" or production:
+        dex = b"".join(archive.read(n) for n in archive.namelist() if n.endswith(".dex"))
+        if mode == "--live" and (b"key=DISABLED" in dex
+                                 or not re.search(rb"key=AIza[A-Za-z0-9_-]{35}", dex)):
+            sys.exit("Installation requires the activated release")
+        markers = (b"demo-inner-circle", b"inner-circle:firebase:v1", b"firebase-box:v1",
+                   b"accounts:signUp?key=demo-only", b"token?key=demo-only", b":runQuery",
+                   b"Lcom/example/firebase/LocalTransportApplication;")
+        if not production and any((marker in dex) != local for marker in markers):
+            sys.exit("Unexpected provider code or missing Firebase marker")
+        pem_marker = b"BEGIN " + b"PRIVATE KEY"
+        if not production and any(host in dex for host in (b"https://firestore.googleapis.com", b"https://securetoken.googleapis.com",
+                                       b"https://identitytoolkit.googleapis.com", pem_marker)):
+            sys.exit("Live endpoint or key material found")
+        if local and b"127.0.0.1" not in dex:
+            sys.exit("Missing loopback host")
+        print("Provider DEX and manifest", "production" if production else "loopback test only" if local else "offline")
+        del dex
+        with zipfile.ZipFile(root / ".local-toolchain/signal/libsignal-android-0.110.0.aar") as signal:
+            for path in ("assets/acknowledgments/libsignal.md", "jni/x86_64/libsignal_jni.so", "jni/arm64-v8a/libsignal_jni.so"):
+                if signal.read(path) != archive.read(path.replace("jni/", "lib/")):
+                    sys.exit("Signal input mismatch " + path)
+        assets = root / "app/src/main/assets"
+        if (assets / "libsignal-AGPL-3.0.txt").read_bytes() != (root / ".local-toolchain/signal/LICENSE").read_bytes():
+            sys.exit("Signal licence mismatch")
+        for path in assets.rglob("*.txt"):
+            if path.read_bytes() != archive.read("assets/" + path.relative_to(assets).as_posix()):
+                sys.exit("Licence input mismatch " + path.name)
+        print("ZIP, backup settings, Signal JNI, acknowledgments and licence inputs passed")
+    libs = [i for i in archive.infolist() if i.filename.endswith(".so")]
+    if not any(i.filename.endswith("libsqlcipher.so") for i in libs):
+        sys.exit("Missing SQLCipher")
+    if version in ("3", "4", "9", "12"):
+        abis = {i.filename.split("/")[1] for i in libs if i.filename.endswith("/libsqlcipher.so")}
+        if (version == "9" or production) and {i.filename.split("/")[1] for i in libs} != {"arm64-v8a", "x86_64"}:
+            sys.exit("Unexpected ABI coverage")
+        signal = {i.filename for i in libs if "libsignal" in i.filename}
+        if signal != {f"lib/{abi}/libsignal_jni.so" for abi in abis}:
+            sys.exit("Unexpected libsignal runtime or missing ABI")
+        print("Signal and SQLCipher ABIs", sorted(abis))
+    for lib in libs:
+        if lib.compress_type != zipfile.ZIP_STORED:
+            sys.exit(f"Compressed native library {lib.filename}")
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(archive.read(lib))
+            f.flush()
+            elf = subprocess.check_output(["readelf", "-lW", f.name], text=True)
+            alignment = [int(line.split()[-1], 16) for line in elf.splitlines() if line.strip().startswith("LOAD ")]
+            if not alignment or min(alignment) < 16384:
+                sys.exit(f"Insufficient native alignment {lib.filename}")
+    print(len(libs), "uncompressed ELF files passed 16 KiB alignment,", os.path.getsize(apk), "bytes")
+PY

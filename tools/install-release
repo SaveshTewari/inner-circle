@@ -1,0 +1,95 @@
+#!/bin/bash
+# Explicit device authority only. Each install is bound to a serial, package, digest and signer.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+export JAVA_HOME="${JAVA_HOME:-$root/.local-toolchain/jdk21}"
+export ANDROID_HOME="${ANDROID_HOME:-$root/.local-toolchain/sdk}"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/platform-tools:$PATH"
+
+pkg="${IC_APP_ID:-com.innercircle.app}"
+blocked_certs=()
+if [[ -n "${IC_BLOCKED_CERT_SHA256S:-}" ]]; then
+    IFS=', ' read -r -a blocked_certs <<< "${IC_BLOCKED_CERT_SHA256S}"
+fi
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --package|--app-id)
+            [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 2; }
+            pkg="$2"
+            shift 2
+            ;;
+        --blocked-cert)
+            [[ $# -ge 2 ]] || { echo "Missing value for --blocked-cert" >&2; exit 2; }
+            blocked_certs+=("$2")
+            shift 2
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [[ $# != 5 || ! $1 =~ ^(fresh|upgrade)$ ]]; then
+    echo "Usage: tools/install-release [--package APP_ID] [--blocked-cert SHA256]... fresh|upgrade SERIAL APK EXPECTED_SHA256 PRODUCTION_CERT_SHA256" >&2
+    exit 2
+fi
+mode=$1 serial=$2 apk=$(realpath "$3") expected=$4 signer=$5
+[[ $pkg =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]]
+[[ $expected =~ ^[0-9a-f]{64}$ && $signer =~ ^[0-9a-f]{64}$ && -n $serial ]]
+for blocked in "${blocked_certs[@]}"; do
+    [[ -n "$blocked" ]] || continue
+    [[ $signer != "${blocked,,}" ]] || { echo "Blocked signer certificate" >&2; exit 1; }
+done
+[[ $(sha256sum "$apk" | cut -d' ' -f1) == "$expected" ]]
+cert_info=$(apksigner verify --print-certs "$apk")
+if grep -Fq "CN=Android Debug" <<< "$cert_info"; then
+    echo "Debug signer rejected for release install" >&2
+    exit 1
+fi
+cert() {
+    apksigner verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}'
+}
+[[ $(cert "$apk") == "$signer" ]]
+IC_APP_ID="$pkg" "$root/tools/check-apk" "$apk" "$pkg" 12 --live
+device() { adb -s "$serial" "$@"; }
+[[ $(device get-serialno) == "$serial" ]]
+[[ $(device shell getprop ro.build.version.sdk) =~ ^([2-9][0-9])$ ]]
+(( $(device shell getprop ro.build.version.sdk) >= 24 ))
+[[ ,$(device shell getprop ro.product.cpu.abilist), =~ ,(arm64-v8a|x86_64), ]]
+umask 077
+work=$(mktemp -d)
+trap 'rm -f "$work/base.apk"; rmdir "$work"' EXIT
+pull_base() {
+    local paths
+    paths=$(device shell pm path --user current "$pkg")
+    [[ $paths =~ ^package:(/data/app/[^[:space:]]+/base.apk)$ ]]
+    device pull "${BASH_REMATCH[1]}" "$work/base.apk"
+    [[ $(cert "$work/base.apk") == "$signer" ]]
+}
+if [[ $mode == upgrade ]]; then
+    pull_base
+    old=$(aapt dump badging "$work/base.apk")
+    [[ $old == "package: name='$pkg' versionCode='"* ]]
+    [[ $old =~ versionCode=\'([0-9]+)\' ]]
+    # Only the eligible release 10 baseline. Code 11 was a disabled fixture.
+    (( BASH_REMATCH[1] == 10 ))
+    flag=-r
+else
+    installed=$(device shell pm list packages -u "$pkg")
+    if grep -Fxq "package:$pkg" <<< "$installed"; then echo "Existing package. Stop."; exit 1; fi
+    flag=-R
+fi
+[[ $(device get-serialno) == "$serial" ]]
+device install "$flag" --user current --pkg "$pkg" "$apk"
+pull_base
+[[ $(sha256sum "$work/base.apk" | cut -d' ' -f1) == "$expected" ]]
+echo "Installed base and signer match. Open manually for the authorised device procedure."

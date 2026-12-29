@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Collect the Cargo.lock dependency closure of the shipped Signal JNI crate as unexecuted source."""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import tomllib
+
+root = Path(__file__).resolve().parents[1]
+storage = root / "build-outputs/production-prep"
+path = storage/"upstream/libsignal-0.110.0.tar.gz"
+if hashlib.sha256(path.read_bytes()).hexdigest() != (root/"release/upstream.tsv").read_text().split()[0]:
+    sys.exit("Wrong Signal source")
+with tarfile.open(path) as archive:
+    packages = tomllib.load(archive.extractfile("libsignal-0.110.0/Cargo.lock"))["package"]
+registry = {}
+seen = set()
+
+
+def visit(dependency):
+    name, *version = dependency.split()
+    for p in packages:
+        if p["name"] != name or (version and p["version"] != version[0]):
+            continue
+        key = f'{name}-{p["version"]}'
+        if key in seen:
+            continue
+        seen.add(key)
+        if "checksum" in p:
+            assert re.fullmatch(r"[\w.+-]+", key)
+            registry[key] = p["checksum"], f"https://static.crates.io/crates/{name}/{key}.crate"
+        for item in p.get("dependencies", []):
+            visit(item)
+
+
+visit("libsignal-jni")
+if not registry:
+    sys.exit("Missing JNI dependency graph")
+cache = storage/"crates"
+cache.mkdir(exist_ok=True)
+
+
+def collect(key):
+    digest, url = registry[key]
+    f = cache / (key+".crate")
+    if not f.exists() and sys.argv[1:] == ["--fetch"]:
+        tmp = f.with_suffix(".part")
+        if subprocess.run(["curl", "-q", "-fs", "--retry", "1", "--max-time", "60",
+                           "-o", str(tmp), url]).returncode == 0:
+            tmp.replace(f)
+    if not f.exists() or hashlib.sha256(f.read_bytes()).hexdigest() != digest:
+        return key
+
+
+with ThreadPoolExecutor(max_workers=4) as pool:
+    missing = list(filter(None, pool.map(collect, sorted(registry))))
+print(len(registry) - len(missing), "of", len(registry), "locked JNI dependency archives collected")
+if missing:
+    sys.exit("Missing or invalid: " + ", ".join(missing[:8]))
+(storage/"crates.lock").write_text("".join(f"{registry[k][0]} {k}.crate {registry[k][1]}\n"
+                                          for k in sorted(registry)))

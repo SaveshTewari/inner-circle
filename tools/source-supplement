@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Index the private source candidate and add missing DataStore sources offline."""
+import argparse
+import hashlib
+import io
+import os
+from pathlib import Path
+import re
+import tarfile
+import tomllib
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / ".gradle/caches/modules-2/files-2.1"
+PREP = ROOT / "build-outputs/owner-prep"
+LEGAL = re.compile(r"(?:licen[sc]es?|notices?|copying|copyright|patents|unlicense|authors)(?:[._-].*)?", re.I)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def declarations(coordinate, files):
+    """Follow published parents for inherited licence metadata."""
+    current = coordinate
+    seen = set()
+    while current not in seen:
+        seen.add(current)
+        group, name, version = current.split(":")
+        if group == "com.android.tools":
+            path = ROOT / ".local-toolchain/signal" / (name + ".pom")
+        else:
+            path, = (CACHE / group / name / version).glob(f"*/{name}-{version}.pom")
+        ref = f"pom/{group}/{name}-{version}.pom"
+        files[ref] = path.read_bytes()
+        pom = ET.fromstring(files[ref])
+        licenses = [node.text.strip() for node in pom.findall("./{*}licenses/{*}license/{*}name")]
+        if licenses:
+            return " | ".join(licenses), ref
+        if current == "net.zetetic:sqlcipher-android:4.10.0":
+            return "BSD-3-Clause", "sqlcipher-android-4.10.0.tar.gz / LICENSE"
+        parent = pom.find("./{*}parent")
+        if parent is None:
+            break
+        current = ":".join(parent.findtext("{*}" + tag) for tag in ("groupId", "artifactId", "version"))
+    raise ValueError(f"No licence declaration for {coordinate}")
+
+
+def component(name, files):
+    if name in ("libsignal-client-0.110.0.jar", "libsignal-android-0.110.0.aar"):
+        return "AGPLv3", "libsignal-0.110.0.tar.gz / LICENSE", "libsignal-0.110.0.tar.gz"
+    if name == "sqlcipher-android-4.10.0.aar":
+        return ("BSD-3-Clause", "sqlcipher-android-4.10.0.tar.gz / LICENSE",
+                ["sqlcipher-android-4.10.0.tar.gz", "sqlcipher-4.10.0.tar.gz", "openssl-3.0.17.tar.gz"])
+    group, module, version = name.split(":")
+    sources = [f"{group}-{module}-{version}-sources.jar"]
+    if group == "net.zetetic":
+        sources = ["sqlcipher-android-4.10.0.tar.gz", "sqlcipher-4.10.0.tar.gz", "openssl-3.0.17.tar.gz"]
+    elif group == "com.android.tools":
+        sources = ["desugar_jdk_libs-2.1.5.tar.gz", "r8-library-desugar.tar.gz"]
+    elif module == "camera-core":
+        sources += ["androidx-camera-core.tar.gz", "androidx-libyuv.tar.gz", "libyuv-9b6c3f6.tar.gz"]
+    elif module in ("graphics-path", "datastore-core-android"):
+        sources.append("androidx-" + module.removesuffix("-android") + ".tar.gz")
+    elif module in ("datastore-preferences-external-protobuf", "datastore-preferences-proto"):
+        sources += ["androidx-" + module + ".tar.gz", "androidx-versions.toml", "androidx-buildSrc.tar.gz",
+                    "protobuf-javalite-4.28.2-sources.jar", "protobuf-28.2.tar.gz"]
+    return *declarations(name, files), sources
+
+
+def legal_files(name, data, files, notices, crates):
+    def record(member, body):
+        if body.strip():
+            key = "texts/" + digest(body) + ".txt"
+            files[key] = body
+            notices.append((name, member, key))
+
+    if name.endswith(".jar"):
+        with ZipFile(io.BytesIO(data)) as jar:
+            for member in jar.namelist():
+                if LEGAL.fullmatch(Path(member).name):
+                    record(member, jar.read(member))
+    elif name.endswith((".tar.gz", ".crate")):
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r|gz") as archive:
+            for entry in archive:
+                if not entry.isfile():
+                    continue
+                path = Path(entry.name)
+                if name.endswith(".crate") and len(path.parts) == 2 and path.name == "Cargo.toml":
+                    pkg = tomllib.load(archive.extractfile(entry))["package"]
+                    crates.append((name, pkg["name"], pkg["version"], pkg.get("license", ""),
+                                   pkg.get("license-file", "")))
+                if LEGAL.fullmatch(path.name) and path.suffix not in (".pm", ".rs", ".java", ".kt"):
+                    record(entry.name, archive.extractfile(entry).read())
+
+
+def table(header, rows):
+    return (header + "\n" + "".join("\t".join(row) + "\n" for row in sorted(rows))).encode()
+
+
+def assemble(source):
+    files = {"supplement.lock": (ROOT / "release/supplement.lock").read_bytes(),
+             "REVISION": source.read("REVISION")}
+    notices, crates, components = [], [], []
+    archives = set()
+    for folder, lock in (("upstream", "sources.tsv"), ("crates", "crates.lock"), ("extra", "supplement.lock")):
+        rows = files[lock] if folder == "extra" else source.read(lock)
+        for row in rows.decode().splitlines():
+            expected, name, _ = row.split()
+            if folder == "extra":
+                data = (PREP / "supplement-inputs" / name).read_bytes()
+                files["extra/" + name] = data
+            else:
+                data = source.read(folder + "/" + name)
+            if digest(data) != expected:
+                raise ValueError(f"Source mismatch for {name}")
+            archives.add(name)
+            legal_files(name, data, files, notices, crates)
+    if len(crates) != len(source.read("crates.lock").splitlines()):
+        raise ValueError("Incomplete Cargo inventory")
+    for row in source.read("runtime-inputs.sha256").decode().splitlines():
+        sha, name = row.split()
+        license_name, evidence, inputs = component(name, files)
+        if isinstance(inputs, str):
+            inputs = [inputs]
+        if not archives.issuperset(inputs):
+            raise ValueError(f"Missing source for {name}")
+        components.append((name, sha, license_name, evidence, " | ".join(inputs)))
+    files["runtime.tsv"] = table("component\tsha256\tdeclaration\tevidence\tsource_archives", components)
+    files["cargo.tsv"] = table("archive\tpackage\tversion\tdeclaration\tlicense_file", crates)
+    files["notices.tsv"] = table("archive\tmember\tcopy", notices)
+    files["SHA256SUMS"] = "".join(f"{digest(files[n])}  {n}\n" for n in sorted(files)).encode()
+    print(len(components), "runtime inputs,", len(crates), "crates,", len(notices), "notice paths,",
+          len(set(n[2] for n in notices)), "distinct texts")
+    return files
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    with ZipFile(args.source) as source:
+        files = assemble(source)
+    with ZipFile(args.destination, "x") as out:
+        for name, data in sorted(files.items()):
+            out.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
+
+
+if __name__ == "__main__":
+    main()

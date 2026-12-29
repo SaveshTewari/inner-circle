@@ -1,0 +1,14 @@
+9a0567ba352eb590484258b6699e2e3cef79a7015811243003107c0088aa6279 libsignal-0.110.0.tar.gz https://codeload.github.com/signalapp/libsignal/tar.gz/refs/tags/v0.110.0
+676b636ff01fef2fa437b8749e73bd3bec4ba15041b7df9821a188ba52aab241 sqlcipher-4.10.0.tar.gz https://codeload.github.com/sqlcipher/sqlcipher/tar.gz/refs/tags/v4.10.0
+e45f88bc835627db94d3ab0d98a0453f9e2c5285246e32d22502c4b012be5361 sqlcipher-android-4.10.0.tar.gz https://codeload.github.com/sqlcipher/sqlcipher-android/tar.gz/refs/tags/v4.10.0
+07b64f7177577860f607eb90da7ca86c80cb8cc975cc3ab6f6e27183f757676c openssl-3.0.17.tar.gz https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.0.17
+4cd2faa88ecb2450522fd4f0dcd11d6df878d7197b2276fb35532c50267f7a64 desugar_jdk_libs-2.1.5.tar.gz https://codeload.github.com/google/desugar_jdk_libs/tar.gz/73170c345e6a762fc6a1f0301bb15218850023ef
+3aba206eaf75a278902e9bbe155632fb9e1e174fb3eff4a1ccc1ae7b5dd81fa8 boring-cf8e809.tar.gz https://codeload.github.com/signalapp/boring/tar.gz/cf8e8093c66fc8b446a2d5bd64a485dc02053473
+a7affbee0bc8e59826f228a340536223e365d02f59204f5261f1c5ab8d5b7a31 SparsePostQuantumRatchet-9b848eb.tar.gz https://codeload.github.com/signalapp/SparsePostQuantumRatchet/tar.gz/9b848ebbdc8d27571859806d2d55a56206d95dd3
+692c43fec31bb3a638859bf447a25bdd62ab240ff7b2fdb4210af10e32c6119f boringssl-d3bf479.tar.gz https://codeload.github.com/google/boringssl/tar.gz/d3bf4795ad5b79d646cddf2fec687da5b9b502db
+cbe8ce63cda3501d8e5b7fa1bc1bc74400f6656a86e0f097f43746aeb3ca7dcc androidx-camera-core.tar.gz https://android.googlesource.com/platform/frameworks/support/+archive/bf14d325dfcbc73bf18b092f0435beaaf465e126/camera/camera-core.tar.gz
+281b52763c8b16125313862adf97dc1f3c3407715efca994c54a964adbc91355 androidx-datastore-core.tar.gz https://android.googlesource.com/platform/frameworks/support/+archive/420da5f291449f11801e378c6789a328a06ec6cb/datastore/datastore-core.tar.gz
+ab44d24b10629f91862f1f5af418e4365ac64b8183188efc54754812a93106f7 androidx-graphics-path.tar.gz https://android.googlesource.com/platform/frameworks/support/+archive/8a05a22af450d589ef911d772a001a49dcb05b71/graphics/graphics-path.tar.gz
+8fe81ac4a3938d118511b148a35b36c3d5df5610c8fa9676225f9855c52ed31f androidx-libyuv.tar.gz https://android.googlesource.com/platform/frameworks/support/+archive/bf14d325dfcbc73bf18b092f0435beaaf465e126/external/libyuv.tar.gz
+54cb8324b98994d7f823bc791f42d642e3f7907ca37d8e75788cc970c96ba7fe libyuv-9b6c3f6.tar.gz https://android.googlesource.com/platform/external/libyuv/+archive/9b6c3f6d4a6ad950e0d35d71b5ece92f40cd66f8.tar.gz
+11483bad9710c86e608728063bc77be1d6d069c203a75f08e5395f312514a0e0 r8-library-desugar.tar.gz https://r8.googlesource.com/r8/+archive/refs/tags/8.11.18/src/library_desugar.tar.gz

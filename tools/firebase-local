@@ -1,0 +1,16 @@
+#!/bin/bash
+# Isolated host emulators. No Firebase login, project creation or deployment.
+set -eu
+cd "$(dirname "$0")/.."
+export HOME="$PWD/.local-toolchain/firebase-home" CI=1 FIREBASE_CLI_DISABLE_UPDATE_CHECK=1
+export JAVA_HOME="$PWD/.local-toolchain/jdk21"
+mkdir -p "$HOME"
+cd firebase
+../.local-toolchain/firebase-tools emulators:start --only auth --project demo-inner-circle --config firebase.json &
+auth=$!
+trap 'kill "$auth" "${store:-}" 2>/dev/null || true' EXIT
+"$JAVA_HOME/bin/java" -Xmx256m -XX:ActiveProcessorCount=2 -jar ../.local-toolchain/firestore-1.19.8.jar \
+    --project_id demo-inner-circle --single_project_mode true --single_project_mode_error true \
+    --rules firestore.rules --host 127.0.0.1 --port 18080 &
+store=$!
+wait -n "$auth" "$store"

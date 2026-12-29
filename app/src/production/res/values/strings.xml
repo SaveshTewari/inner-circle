@@ -1,0 +1,8 @@
+<resources>
+    <string name="onboarding_privacy_note">Your name stays on this device. Delivery uses an anonymous Firebase account you can create in Add Connection. No phone number, email or contacts access required.</string>
+    <string name="chat_delivery_subtitle">Encrypted · Sync to check for messages</string>
+    <string name="chat_empty_thread_title">Private conversation</string>
+    <string name="chat_empty_thread_subtitle">Compare safety numbers and exchange signed account codes before delivery. The inviter sends first.</string>
+    <string name="chat_send_cd">Queue encrypted message</string>
+    <string name="settings_notifications_stage_note">Alerts say “New message.” Names and message text stay hidden. Reopen to check for messages. There is no push delivery.</string>
+</resources>

@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Prepare pinned upstream binaries for the offline Android and Linux builds."""
+import sys, hashlib, os, pathlib, subprocess, shutil, zipfile
+
+root = pathlib.Path(__file__).resolve().parents[1] / ".local-toolchain/signal"
+root.mkdir(exist_ok=True, parents=True)
+os.chdir(root)
+if not (root/"LICENSE").exists():
+    shutil.copyfile(root.parents[1]/"app/src/main/assets/libsignal-AGPL-3.0.txt", root/"LICENSE")
+signal = "https://build-artifacts.signal.org/libraries/maven/org/signal"
+google = "https://dl.google.com/dl/android/maven2/com/android/tools"
+urls = {
+    "android.aar": signal + "/libsignal-android/0.110.0/libsignal-android-0.110.0.aar",
+    "client.jar": signal + "/libsignal-client/0.110.0/libsignal-client-0.110.0.jar",
+}
+for module, jar in (("desugar_jdk_libs", "desugar.jar"), ("desugar_jdk_libs_configuration", "config.jar")):
+    url = f"{google}/{module}/2.1.5/{module}-2.1.5"
+    urls[jar] = url + ".jar"
+    urls[module+".pom"] = url + ".pom"
+for name, digest in {
+    "android.aar": "e1befd95c7f77a991d0b39238348d12f16b74530bafb376d6add9b4070c5e73d",
+    "client.jar": "00dfa25701212d82dae1e9f42341a856190d9316e36433124dcacedfe28854e8",
+    "desugar.jar": "d8044befae095781b9a80bf1faa92edc30382d75d437476784c1bf991598a976",
+    "config.jar": "7bc9051b3a1ec19806311dcb6aa9b9ba7ef9c22caa6f4810da55bde285fb7770",
+    "desugar_jdk_libs.pom": "2e195880f15d4545c8d60b2d2cac52201ccf98db7a29db2577ad5826a930fcca",
+    "desugar_jdk_libs_configuration.pom": "b2099735b93905d6f01b52e136d1364280cd6a72c6e7ea3be274a6c67703f2b4",
+}.items():
+    if sys.argv[1:] == ["--fetch"] and not pathlib.Path(name).exists():
+        tmp = pathlib.Path(name+".part")
+        subprocess.run(["curl", "-q", "-fsSL", "--proto", "=https", "-o", tmp, urls[name]], check=True)
+        with tmp.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                sys.exit("Download hash mismatch for " + name)
+        tmp.replace(name)
+    with open(name, "rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
+            raise SystemExit("Incorrect SHA-256 for " + name)
+
+for module, jar in (("desugar_jdk_libs", "desugar.jar"), ("desugar_jdk_libs_configuration", "config.jar")):
+    folder = root / "maven/com/android/tools" / module / "2.1.5"
+    folder.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(jar, folder / (module + "-2.1.5.jar"))
+    shutil.copyfile(module + ".pom", folder / (module + "-2.1.5.pom"))
+
+with zipfile.ZipFile("android.aar") as src, zipfile.ZipFile("libsignal-android-0.110.0.aar", "w") as out:
+    for path in src.namelist():
+        if path.endswith("/") or path.endswith(("_testing.so", "-testing.md")):
+            continue
+        if path.endswith(".so"):
+            src.extract(path)
+            subprocess.run([os.getenv("LLVM_STRIP", "llvm/usr/bin/llvm-strip-20"), "--strip-debug", path], check=True)
+            out.write(path)
+        else:
+            out.writestr(path, src.read(path))
+
+with zipfile.ZipFile("client.jar") as src, zipfile.ZipFile("libsignal-client-0.110.0.jar", "w") as out, zipfile.ZipFile("linux.jar", "w") as host:
+    for path in src.namelist():
+        if path == "libsignal_jni_amd64.so":
+            host.writestr(path, src.read(path), compress_type=zipfile.ZIP_DEFLATED)
+        elif not path.endswith(("/", ".dll", ".so", ".dylib")):
+            out.writestr(path, src.read(path))

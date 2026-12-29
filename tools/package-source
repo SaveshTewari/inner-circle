@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Assemble a private corresponding-source candidate and preserve dependency notices."""
+import hashlib
+import io
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+from zipfile import ZipFile, ZIP_DEFLATED
+
+root = Path(__file__).resolve().parents[1]
+dest, revision = Path(sys.argv[1]), sys.argv[2]
+report = Path(sys.argv[3]) if len(sys.argv) == 4 else root/"app/build/outputs/production-inputs.tsv"
+storage = root/"build-outputs/production-prep"
+for helper in ("source-inputs", "native-sources"):
+    subprocess.run([root/"tools"/helper, *([str(report)] if helper == "source-inputs" else [])], check=True)
+if (storage/"sources.tsv").read_bytes() != (root/"release/sources.lock").read_bytes():
+    sys.exit("Source graph does not match release lock")
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+notices = {}
+inventory = set()
+pattern = re.compile(r"^(license|notice|copying|copyright|licence)([-_.].*)?$", re.I)
+
+
+def notice(label, path, data):
+    if data.strip():
+        key = hashlib.sha256(data).hexdigest()
+        notices.setdefault(key, (data, set()))[1].add(label+" / "+path)
+
+
+def inspect(label, archive):
+    for n in archive.namelist():
+        if pattern.fullmatch(Path(n).name) and not n.endswith("/"):
+            notice(label, n, archive.read(n))
+        if n == "classes.jar":
+            with ZipFile(io.BytesIO(archive.read(n))) as nested:
+                inspect(label, nested)
+
+
+for row in sorted(set(report.read_text().splitlines())):
+    component, file = row.split("\t")
+    path = Path(file)
+    inventory.add(f"{digest(path)}  {component}")
+    with ZipFile(path) as jar:
+        inspect(component, jar)
+for f in (root/"app/src/main/assets").rglob("*.txt"):
+    notice("Inner Circle", f.name, f.read_bytes())
+with ZipFile(root/".local-toolchain/signal/libsignal-android-0.110.0.aar") as aar:
+    n = "assets/acknowledgments/libsignal.md"
+    notice("Signal Android", n, aar.read(n))
+EXCLUDED_ARCHIVE_PATHS = (
+    "tools/firebase-owner",
+    "tools/owner_signing.py",
+    "tools/export-public-repo",
+    "PROJECT_HANDOVER.md",
+    "EXTERNAL_APPROVAL.html",
+    "TEST_REPORT.md",
+    "STAGE1B_PHYSICAL_DEVICE_VERIFICATION.md",
+    "release/OWNER.md",
+    "release/SPARK.md",
+    "release/OPERATIONS.md",
+    "release/CANDIDATE.md",
+    "release/SIGNED.md",
+    "release/DEVICES.md",
+    "release/acceptance.tsv",
+)
+OPTIONAL_ARCHIVE_PATHS = (
+    ".github",
+    "README.md",
+    "ARCHITECTURE.md",
+    "DEVELOPMENT_ROADMAP.md",
+    "SECURITY_MODEL.md",
+    "ZERO_COST_POLICY.md",
+)
+
+with ZipFile(dest/"Source-candidate.zip", "x") as source:
+    tree_entries = set(
+        subprocess.check_output(["git", "ls-tree", "--name-only", revision], text=True).splitlines()
+    )
+    archive_paths = [
+        "app", "gradle", "gradlew", "gradle.properties", "build.gradle.kts",
+        "settings.gradle.kts", "host-build", "tools", "firebase", "release", ".gitignore",
+        *(p for p in OPTIONAL_ARCHIVE_PATHS if p in tree_entries),
+    ]
+    exclude_specs = [f":(exclude){p}" for p in EXCLUDED_ARCHIVE_PATHS]
+    tar_path = dest/"InnerCircle-source.tar.gz"
+    subprocess.run(["git", "archive", "--format=tar.gz", "--prefix=InnerCircle/", "-o",
+                    tar_path, revision, "--", *archive_paths, *exclude_specs], check=True)
+    excluded_members = {f"InnerCircle/{p}" for p in EXCLUDED_ARCHIVE_PATHS}
+    with tarfile.open(tar_path, "r:gz") as check_tar:
+        leaked = [m.name for m in check_tar.getmembers()
+                  if m.name in excluded_members or any(m.name.startswith(e + "/") for e in excluded_members)]
+        if leaked:
+            tar_path.unlink(missing_ok=True)
+            sys.exit("Excluded private paths found in source archive: " + ", ".join(leaked))
+    source.write(tar_path, "InnerCircle-source.tar.gz")
+    tar_path.unlink()
+    for folder, lock in (("upstream", "sources.tsv"), ("crates", "crates.lock")):
+        source.write(storage/lock, lock)
+        for line in (storage/lock).read_text().splitlines():
+            expected, name, url = line.split()
+            path = storage/folder/name
+            if digest(path) != expected:
+                sys.exit("Source digest changed")
+            source.write(path, folder+"/"+name)
+            if name.endswith(".tar.gz"):
+                with tarfile.open(path) as tar:
+                    for member in tar:
+                        if member.isfile() and len(Path(member.name).parts) <= 2 and pattern.fullmatch(Path(member.name).name):
+                            notice(name, member.name, tar.extractfile(member).read())
+    source.writestr("REVISION", revision+"\n")
+    source.writestr("runtime-inputs.sha256", "\n".join(sorted(inventory))+"\n")
+    source.write(root/"release/SOURCE.md", "SOURCE.md")
+    with (dest/"NOTICES.txt").open("wb") as output:
+        for data, labels in notices.values():
+            output.write(b"\n\n"+("\n".join(sorted(labels))+"\n\n").encode()+data)
+    source.write(dest/"NOTICES.txt", "NOTICES.txt", ZIP_DEFLATED)
+with ZipFile(dest/"Source-candidate.zip") as source:
+    if source.testzip():
+        sys.exit("Source archive integrity failure")
+print(len(inventory), "runtime components and", len(notices), "distinct licence or notice records")

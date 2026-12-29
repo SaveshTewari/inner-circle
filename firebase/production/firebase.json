@@ -1,0 +1,7 @@
+{
+  "firestore": {
+    "database": "(default)",
+    "rules": "locked.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}

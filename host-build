@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+export JAVA_HOME="$root/.local-toolchain/jdk21" ANDROID_HOME="$root/.local-toolchain/sdk"
+export ANDROID_USER_HOME="$root/.local-toolchain/android-user" GRADLE_USER_HOME="$root/.gradle"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/36.0.0:$PATH"
+exec "$root/.local-toolchain/gradle-9.3.1/bin/gradle" --no-configuration-cache --max-workers=1 "$@"

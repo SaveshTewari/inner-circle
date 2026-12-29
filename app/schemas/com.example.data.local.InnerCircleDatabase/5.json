@@ -1,0 +1,687 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 5,
+    "identityHash": "9eac6d8104303eb0752b63b11419b4a2",
+    "entities": [
+      {
+        "tableName": "conversations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `contactDisplayName` TEXT NOT NULL, `contactInitials` TEXT NOT NULL, `peerIdentityId` TEXT, `isSandbox` INTEGER NOT NULL, `lastMessagePreview` TEXT, `lastMessageTimestampEpochMillis` INTEGER, `unreadCount` INTEGER NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contactDisplayName",
+            "columnName": "contactDisplayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contactInitials",
+            "columnName": "contactInitials",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "peerIdentityId",
+            "columnName": "peerIdentityId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isSandbox",
+            "columnName": "isSandbox",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastMessagePreview",
+            "columnName": "lastMessagePreview",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastMessageTimestampEpochMillis",
+            "columnName": "lastMessageTimestampEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "unreadCount",
+            "columnName": "unreadCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "createdAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_conversations_lastMessageTimestampEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "lastMessageTimestampEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_conversations_lastMessageTimestampEpochMillis` ON `${TABLE_NAME}` (`lastMessageTimestampEpochMillis`)"
+          },
+          {
+            "name": "index_conversations_isSandbox",
+            "unique": false,
+            "columnNames": [
+              "isSandbox"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_conversations_isSandbox` ON `${TABLE_NAME}` (`isSandbox`)"
+          },
+          {
+            "name": "index_conversations_peerIdentityId",
+            "unique": false,
+            "columnNames": [
+              "peerIdentityId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_conversations_peerIdentityId` ON `${TABLE_NAME}` (`peerIdentityId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "messages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `body` TEXT NOT NULL, `isOutgoing` INTEGER NOT NULL, `timestampEpochMillis` INTEGER NOT NULL, `deliveryState` TEXT NOT NULL, `isTransmittedRemotely` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`conversationId`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversationId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "body",
+            "columnName": "body",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isOutgoing",
+            "columnName": "isOutgoing",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestampEpochMillis",
+            "columnName": "timestampEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deliveryState",
+            "columnName": "deliveryState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isTransmittedRemotely",
+            "columnName": "isTransmittedRemotely",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_messages_conversationId_timestampEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "conversationId",
+              "timestampEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_messages_conversationId_timestampEpochMillis` ON `${TABLE_NAME}` (`conversationId`, `timestampEpochMillis`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "conversations",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "conversationId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "trusted_contacts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`peerIdentityId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `publicKeySpkiBase64` TEXT NOT NULL, `keyAlgorithm` TEXT NOT NULL, `safetyFingerprint` TEXT NOT NULL, `trustState` TEXT NOT NULL, `pairingTranscriptHash` TEXT NOT NULL, `cachedAckToken` TEXT, `cachedAckExpiresAtEpochMillis` INTEGER, `pairedAtEpochMillis` INTEGER NOT NULL, `verifiedAtEpochMillis` INTEGER NOT NULL, `revokedAtEpochMillis` INTEGER, `e2eeCrossSignHook` TEXT, PRIMARY KEY(`peerIdentityId`))",
+        "fields": [
+          {
+            "fieldPath": "peerIdentityId",
+            "columnName": "peerIdentityId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "publicKeySpkiBase64",
+            "columnName": "publicKeySpkiBase64",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keyAlgorithm",
+            "columnName": "keyAlgorithm",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "safetyFingerprint",
+            "columnName": "safetyFingerprint",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trustState",
+            "columnName": "trustState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pairingTranscriptHash",
+            "columnName": "pairingTranscriptHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cachedAckToken",
+            "columnName": "cachedAckToken",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cachedAckExpiresAtEpochMillis",
+            "columnName": "cachedAckExpiresAtEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "pairedAtEpochMillis",
+            "columnName": "pairedAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "verifiedAtEpochMillis",
+            "columnName": "verifiedAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revokedAtEpochMillis",
+            "columnName": "revokedAtEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "e2eeCrossSignHook",
+            "columnName": "e2eeCrossSignHook",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "peerIdentityId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_trusted_contacts_publicKeySpkiBase64",
+            "unique": true,
+            "columnNames": [
+              "publicKeySpkiBase64"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_trusted_contacts_publicKeySpkiBase64` ON `${TABLE_NAME}` (`publicKeySpkiBase64`)"
+          },
+          {
+            "name": "index_trusted_contacts_trustState",
+            "unique": false,
+            "columnNames": [
+              "trustState"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_trusted_contacts_trustState` ON `${TABLE_NAME}` (`trustState`)"
+          }
+        ]
+      },
+      {
+        "tableName": "pairing_sessions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sessionId` TEXT NOT NULL, `role` TEXT NOT NULL, `state` TEXT NOT NULL, `inviteNonce` TEXT NOT NULL, `responseNonce` TEXT, `confirmNonce` TEXT, `h1DigestHex` TEXT NOT NULL, `h2DigestHex` TEXT, `h3DigestHex` TEXT, `peerIdentityId` TEXT, `peerDisplayName` TEXT, `peerPublicKeySpkiBase64` TEXT, `safetyFingerprint` TEXT, `sessionCheckCode` TEXT, `outboundToken` TEXT NOT NULL, `invitationIssuedAtEpochMillis` INTEGER NOT NULL, `invitationExpiresAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`sessionId`))",
+        "fields": [
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "inviteNonce",
+            "columnName": "inviteNonce",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "responseNonce",
+            "columnName": "responseNonce",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "confirmNonce",
+            "columnName": "confirmNonce",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "h1DigestHex",
+            "columnName": "h1DigestHex",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "h2DigestHex",
+            "columnName": "h2DigestHex",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "h3DigestHex",
+            "columnName": "h3DigestHex",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "peerIdentityId",
+            "columnName": "peerIdentityId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "peerDisplayName",
+            "columnName": "peerDisplayName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "peerPublicKeySpkiBase64",
+            "columnName": "peerPublicKeySpkiBase64",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "safetyFingerprint",
+            "columnName": "safetyFingerprint",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sessionCheckCode",
+            "columnName": "sessionCheckCode",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "outboundToken",
+            "columnName": "outboundToken",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "invitationIssuedAtEpochMillis",
+            "columnName": "invitationIssuedAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "invitationExpiresAtEpochMillis",
+            "columnName": "invitationExpiresAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sessionId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_pairing_sessions_inviteNonce",
+            "unique": true,
+            "columnNames": [
+              "inviteNonce"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_pairing_sessions_inviteNonce` ON `${TABLE_NAME}` (`inviteNonce`)"
+          },
+          {
+            "name": "index_pairing_sessions_invitationExpiresAtEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "invitationExpiresAtEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_pairing_sessions_invitationExpiresAtEpochMillis` ON `${TABLE_NAME}` (`invitationExpiresAtEpochMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "consumed_invitation_nonces",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`nonceHash` TEXT NOT NULL, `nonceRole` TEXT NOT NULL, `outcome` TEXT NOT NULL, `consumedAtEpochMillis` INTEGER NOT NULL, `originalExpiresAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`nonceHash`))",
+        "fields": [
+          {
+            "fieldPath": "nonceHash",
+            "columnName": "nonceHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nonceRole",
+            "columnName": "nonceRole",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome",
+            "columnName": "outcome",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "consumedAtEpochMillis",
+            "columnName": "consumedAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalExpiresAtEpochMillis",
+            "columnName": "originalExpiresAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "nonceHash"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_consumed_invitation_nonces_originalExpiresAtEpochMillis",
+            "unique": false,
+            "columnNames": [
+              "originalExpiresAtEpochMillis"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_consumed_invitation_nonces_originalExpiresAtEpochMillis` ON `${TABLE_NAME}` (`originalExpiresAtEpochMillis`)"
+          }
+        ]
+      },
+      {
+        "tableName": "vault_clock_watermark",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `maxObservedEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxObservedEpochMillis",
+            "columnName": "maxObservedEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "signal_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`peer` TEXT NOT NULL, `transcript` TEXT NOT NULL, `generation` INTEGER NOT NULL, `registration` INTEGER NOT NULL, `identity` BLOB NOT NULL, `oneTime` BLOB, `signed` BLOB, `kyber` BLOB, `remoteIdentity` BLOB, `remoteRegistration` INTEGER, `session` BLOB, `verified` INTEGER NOT NULL, PRIMARY KEY(`peer`))",
+        "fields": [
+          {
+            "fieldPath": "peer",
+            "columnName": "peer",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "transcript",
+            "columnName": "transcript",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generation",
+            "columnName": "generation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "registration",
+            "columnName": "registration",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "identity",
+            "columnName": "identity",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "oneTime",
+            "columnName": "oneTime",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "signed",
+            "columnName": "signed",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "kyber",
+            "columnName": "kyber",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "remoteIdentity",
+            "columnName": "remoteIdentity",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "remoteRegistration",
+            "columnName": "remoteRegistration",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "session",
+            "columnName": "session",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "verified",
+            "columnName": "verified",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "peer"
+          ]
+        }
+      },
+      {
+        "tableName": "delivery",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`route` TEXT NOT NULL, `sender` TEXT NOT NULL, `id` TEXT NOT NULL, `created` INTEGER NOT NULL, `ciphertext` TEXT, `receivedHash` TEXT, `attempts` INTEGER NOT NULL, `nextAt` INTEGER NOT NULL, PRIMARY KEY(`route`, `sender`, `id`), FOREIGN KEY(`route`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "route",
+            "columnName": "route",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sender",
+            "columnName": "sender",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "created",
+            "columnName": "created",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ciphertext",
+            "columnName": "ciphertext",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "receivedHash",
+            "columnName": "receivedHash",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "attempts",
+            "columnName": "attempts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAt",
+            "columnName": "nextAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "route",
+            "sender",
+            "id"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "conversations",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "route"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "receipt_replay",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`peer` TEXT NOT NULL, `id` TEXT NOT NULL, `digest` TEXT NOT NULL, PRIMARY KEY(`peer`, `id`), FOREIGN KEY(`peer`) REFERENCES `signal_state`(`peer`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "peer",
+            "columnName": "peer",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "digest",
+            "columnName": "digest",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "peer",
+            "id"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "signal_state",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "peer"
+            ],
+            "referencedColumns": [
+              "peer"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9eac6d8104303eb0752b63b11419b4a2')"
+    ]
+  }
+}

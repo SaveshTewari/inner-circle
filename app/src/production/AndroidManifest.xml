@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:name=".firebase.ProductionApplication"
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/production_network"
+        tools:replace="android:name" />
+</manifest>

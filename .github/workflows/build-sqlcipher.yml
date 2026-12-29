@@ -1,0 +1,363 @@
+name: Build SQLCipher Android AAR
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-sqlcipher:
+    name: Build deterministic sqlcipher-android-4.10.0.aar (R0)
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_DATE_EPOCH: "1751328000"
+      TZ: UTC
+      LC_ALL: C
+      SQLCIPHER_VERSION: "4.10.0"
+      OPENSSL_VERSION: "3.0.17"
+      NDK_VERSION: "25.2.9519653"
+      ANDROID_COMPILE_SDK: "34"
+      BUILD_ROOT: "/tmp/sqlcipher-build"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential make tcl perl libssl-dev binutils zip unzip curl ca-certificates
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK 34 and NDK 25.2.9519653
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform 34, build-tools 34.0.0, and NDK 25.2.9519653
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(command -v sdkmanager || echo "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "${SDKMANAGER}" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null || true
+          "${SDKMANAGER}" --sdk_root="${ANDROID_HOME}" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;34.0.0" \
+            "ndk;${NDK_VERSION}"
+          test -d "${ANDROID_HOME}/ndk/${NDK_VERSION}"
+
+      - name: Fetch and SHA-256 verify official upstream tarballs
+        run: |
+          set -euo pipefail
+          mkdir -p "${BUILD_ROOT}/tarballs"
+          cat > "${BUILD_ROOT}/tarballs/upstream.lock" <<'EOF'
+          676b636ff01fef2fa437b8749e73bd3bec4ba15041b7df9821a188ba52aab241 sqlcipher-4.10.0.tar.gz https://codeload.github.com/sqlcipher/sqlcipher/tar.gz/refs/tags/v4.10.0
+          e45f88bc835627db94d3ab0d98a0453f9e2c5285246e32d22502c4b012be5361 sqlcipher-android-4.10.0.tar.gz https://codeload.github.com/sqlcipher/sqlcipher-android/tar.gz/refs/tags/v4.10.0
+          07b64f7177577860f607eb90da7ca86c80cb8cc975cc3ab6f6e27183f757676c openssl-3.0.17.tar.gz https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.0.17
+          EOF
+
+          python3 - "${BUILD_ROOT}/tarballs/upstream.lock" release/sources.lock <<'PY'
+          import sys
+          from pathlib import Path
+          pinned = Path(sys.argv[1]).read_text().splitlines()
+          locked = set(Path(sys.argv[2]).read_text().splitlines())
+          for line in pinned:
+              if line not in locked:
+                  sys.exit(f"Tarball pin does not match release/sources.lock: {line}")
+          print(f"Verified {len(pinned)} tarball pins against release/sources.lock")
+          PY
+
+          while read -r sha name url; do
+            curl --proto '=https' --tlsv1.2 -fsSL "${url}" -o "${BUILD_ROOT}/tarballs/${name}"
+            echo "${sha}  ${BUILD_ROOT}/tarballs/${name}" >> "${BUILD_ROOT}/tarballs/SHA256SUMS"
+          done < "${BUILD_ROOT}/tarballs/upstream.lock"
+
+          sha256sum --check "${BUILD_ROOT}/tarballs/SHA256SUMS"
+
+      - name: Generate SQLCipher 4.10.0 amalgamation
+        run: |
+          set -euo pipefail
+          rm -rf "${BUILD_ROOT}/sqlcipher-core" "${BUILD_ROOT}/sqlcipher-android"
+          mkdir -p "${BUILD_ROOT}/sqlcipher-core" "${BUILD_ROOT}/sqlcipher-android"
+          tar -xzf "${BUILD_ROOT}/tarballs/sqlcipher-${SQLCIPHER_VERSION}.tar.gz" \
+            --strip-components=1 -C "${BUILD_ROOT}/sqlcipher-core"
+          tar -xzf "${BUILD_ROOT}/tarballs/sqlcipher-android-${SQLCIPHER_VERSION}.tar.gz" \
+            --strip-components=1 -C "${BUILD_ROOT}/sqlcipher-android"
+
+          JNI_DIR="${BUILD_ROOT}/sqlcipher-android/sqlcipher/src/main/jni/sqlcipher"
+          pushd "${BUILD_ROOT}/sqlcipher-core" >/dev/null
+          ./configure --with-tempstore=yes --enable-fts4 --enable-fts5 --enable-rtree --enable-session \
+            CFLAGS="-DSQLITE_HAS_CODEC -DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -ffile-prefix-map=${BUILD_ROOT}=/src" \
+            LDFLAGS="-lcrypto"
+          make sqlite3.c
+          cp sqlite3.c sqlite3.h "${JNI_DIR}/"
+          popd >/dev/null
+
+      - name: Build static OpenSSL 3.0.17 libcrypto.a for arm64-v8a and x86_64
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_ROOT="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          export PATH="${ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin:${PATH}"
+          export ZERO_AR_DATE=1
+          export ARFLAGS=crD
+          JNI_DIR="${BUILD_ROOT}/sqlcipher-android/sqlcipher/src/main/jni/sqlcipher"
+
+          build_openssl() {
+            local abi="$1"
+            local target="$2"
+            local dir="${BUILD_ROOT}/openssl-${abi}"
+            rm -rf "${dir}"
+            mkdir -p "${dir}"
+            tar -xzf "${BUILD_ROOT}/tarballs/openssl-${OPENSSL_VERSION}.tar.gz" \
+              --strip-components=1 -C "${dir}"
+            pushd "${dir}" >/dev/null
+            ./Configure "${target}" no-shared -fPIC \
+              -D_FORTIFY_SOURCE=2 -D__ANDROID_API__=21 -D_FILE_OFFSET_BITS=64 \
+              "-ffile-prefix-map=${BUILD_ROOT}=/src" \
+              "-ffile-prefix-map=${ANDROID_NDK_ROOT}=/ndk"
+            make -j"$(nproc)" build_libs
+            mkdir -p "${JNI_DIR}/android-libs/${abi}"
+            cp libcrypto.a "${JNI_DIR}/android-libs/${abi}/"
+            cp -R include "${JNI_DIR}/android-libs/${abi}/"
+            popd >/dev/null
+          }
+
+          build_openssl "arm64-v8a" "android-arm64"
+          build_openssl "x86_64" "android64-x86_64"
+
+      - name: Configure deterministic NDK flags and 64-bit ABIs
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_ROOT="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          python3 - "${BUILD_ROOT}" "${ANDROID_NDK_ROOT}" "${NDK_VERSION}" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          build_root = Path(sys.argv[1])
+          ndk_root = sys.argv[2]
+          ndk_version = sys.argv[3]
+          android_tree = build_root / "sqlcipher-android"
+          jni_dir = android_tree / "sqlcipher/src/main/jni/sqlcipher"
+
+          # 1. Patch Android.mk per release/SQLCIPHER.md §3
+          android_mk = jni_dir / "Android.mk"
+          mk_text = android_mk.read_text()
+
+          # Replace the final OpenSSL include path on LOCAL_C_INCLUDES with ABI-specific headers.
+          def replace_c_includes(match):
+              line = match.group(0)
+              updated, count = re.subn(
+                  r"\$\(LOCAL_PATH\)/[^\s]+/include/?",
+                  "$(LOCAL_PATH)/android-libs/$(TARGET_ARCH_ABI)/include/",
+                  line,
+                  count=1,
+              )
+              if count != 1:
+                  # Handle include paths referencing openssl or android-libs without trailing /include
+                  tokens = line.split()
+                  tokens[-1] = "$(LOCAL_PATH)/android-libs/$(TARGET_ARCH_ABI)/include/"
+                  return " ".join(tokens)
+              return updated
+
+          mk_text, inc_count = re.subn(
+              r"^LOCAL_C_INCLUDES\s*[:+]?=.*$",
+              replace_c_includes,
+              mk_text,
+              count=1,
+              flags=re.M,
+          )
+          if inc_count != 1:
+              sys.exit("Could not locate LOCAL_C_INCLUDES in Android.mk")
+
+          # Append required flags immediately after the default LOCAL_CFLAGS endif block
+          # and before include $(BUILD_SHARED_LIBRARY), preserving all upstream default flags.
+          extra_flags = (
+              "\n"
+              f"LOCAL_CFLAGS += -DSQLITE_ENABLE_SNAPSHOT -ffile-prefix-map={build_root}=/src -ffile-prefix-map={ndk_root}=/ndk\n"
+              f"LOCAL_CPPFLAGS += -ffile-prefix-map={build_root}=/src -ffile-prefix-map={ndk_root}=/ndk\n"
+              "LOCAL_LDFLAGS += -Wl,-z,max-page-size=16384 -Wl,--build-id=none\n"
+          )
+          if "include $(BUILD_SHARED_LIBRARY)" not in mk_text:
+              sys.exit("Could not locate include $(BUILD_SHARED_LIBRARY) in Android.mk")
+          mk_text = mk_text.replace(
+              "include $(BUILD_SHARED_LIBRARY)",
+              extra_flags + "\ninclude $(BUILD_SHARED_LIBRARY)",
+              1,
+          )
+          android_mk.write_text(mk_text)
+
+          # 2. Ensure Application.mk keeps 16 KiB page-size alignment and 64-bit ABIs if present.
+          app_mk = jni_dir / "Application.mk"
+          if app_mk.is_file():
+              app_text = app_mk.read_text()
+              if re.search(r"^APP_ABI\s*:?=", app_text, re.M):
+                  app_text = re.sub(r"^APP_ABI\s*:?=.*$", "APP_ABI := arm64-v8a x86_64", app_text, flags=re.M)
+              else:
+                  app_text += "\nAPP_ABI := arm64-v8a x86_64\n"
+              if "-Wl,-z,max-page-size=16384" not in app_text:
+                  app_text += "\nAPP_LDFLAGS += -Wl,-z,max-page-size=16384\n"
+              app_mk.write_text(app_text)
+
+          # 3. Restrict ABIs to arm64-v8a and x86_64 and pin NDK version in sqlcipher/build.gradle
+          build_gradle = android_tree / "sqlcipher/build.gradle"
+          gradle_text = build_gradle.read_text()
+          if "ndkVersion" in gradle_text:
+              gradle_text = re.sub(r'ndkVersion\s+["\'][^"\']+["\']', f'ndkVersion "{ndk_version}"', gradle_text)
+          else:
+              gradle_text = re.sub(
+                  r"(android\s*\{)",
+                  rf'\1\n    ndkVersion "{ndk_version}"',
+                  gradle_text,
+                  count=1,
+              )
+          if "abiFilters" in gradle_text:
+              gradle_text = re.sub(
+                  r"abiFilters[^\n]*",
+                  "abiFilters 'arm64-v8a', 'x86_64'",
+                  gradle_text,
+              )
+          else:
+              gradle_text, dc_count = re.subn(
+                  r"(defaultConfig\s*\{)",
+                  r"\1\n        ndk {\n            abiFilters 'arm64-v8a', 'x86_64'\n        }",
+                  gradle_text,
+                  count=1,
+              )
+              if dc_count != 1:
+                  sys.exit("Could not locate defaultConfig in sqlcipher/build.gradle")
+          build_gradle.write_text(gradle_text)
+          print("Configured Android.mk, Application.mk, and sqlcipher/build.gradle")
+          PY
+
+      - name: Compile sqlcipher-android-4.10.0.aar
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_ROOT="${ANDROID_HOME}/ndk/${NDK_VERSION}"
+          export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT}"
+          unset SQLCIPHER_CFLAGS CFLAGS CPPFLAGS LDFLAGS
+          pushd "${BUILD_ROOT}/sqlcipher-android" >/dev/null
+          chmod +x ./gradlew
+          ./gradlew --no-daemon -PsqlcipherAndroidVersion="${SQLCIPHER_VERSION}" :sqlcipher:assembleRelease
+          popd >/dev/null
+
+      - name: Package deterministic AAR, verify 16 KiB ELF alignment and symbols
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          RAW_AAR="$(find "${BUILD_ROOT}/sqlcipher-android/sqlcipher/build/outputs/aar" -maxdepth 1 -name '*release*.aar' | head -n 1)"
+          test -f "${RAW_AAR}"
+          OUT_AAR="dist/sqlcipher-android-${SQLCIPHER_VERSION}.aar"
+
+          python3 - "${RAW_AAR}" "${OUT_AAR}" "${SOURCE_DATE_EPOCH}" "${BUILD_ROOT}" <<'PY'
+          import datetime
+          import io
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          import zipfile
+          from pathlib import Path
+
+          raw_aar, out_aar, epoch_str, build_root = sys.argv[1:]
+          epoch = int(epoch_str)
+          dt = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
+          zip_dt = (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
+          forbidden_paths = [
+              p.encode()
+              for p in (build_root, os.environ.get("HOME", ""), os.environ.get("GITHUB_WORKSPACE", ""))
+              if p
+          ]
+
+          def normalize_zip_bytes(data: bytes) -> bytes:
+              buf = io.BytesIO()
+              with zipfile.ZipFile(io.BytesIO(data), "r") as zin, \
+                   zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                  for name in sorted(zin.namelist()):
+                      info = zin.getinfo(name)
+                      if info.is_dir():
+                          continue
+                      payload = zin.read(name)
+                      out_info = zipfile.ZipInfo(filename=name, date_time=zip_dt)
+                      out_info.compress_type = zipfile.ZIP_DEFLATED
+                      out_info.external_attr = 0o644 << 16
+                      zout.writestr(out_info, payload)
+              return buf.getvalue()
+
+          with zipfile.ZipFile(raw_aar, "r") as zin, \
+               zipfile.ZipFile(out_aar, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+              for name in sorted(zin.namelist()):
+                  info = zin.getinfo(name)
+                  if info.is_dir():
+                      continue
+                  payload = zin.read(name)
+                  if name.endswith(".jar"):
+                      payload = normalize_zip_bytes(payload)
+                  out_info = zipfile.ZipInfo(filename=name, date_time=zip_dt)
+                  out_info.compress_type = zipfile.ZIP_DEFLATED
+                  out_info.external_attr = 0o644 << 16
+                  zout.writestr(out_info, payload)
+
+          # Verify AAR integrity, exact 64-bit ABIs, 16 KiB ELF alignment, and snapshot exports.
+          expected_libs = {
+              "jni/arm64-v8a/libsqlcipher.so",
+              "jni/x86_64/libsqlcipher.so",
+          }
+          expected_snapshot_syms = {
+              "sqlite3_snapshot_get",
+              "sqlite3_snapshot_open",
+              "sqlite3_snapshot_cmp",
+              "sqlite3_snapshot_free",
+              "sqlite3_snapshot_recover",
+          }
+
+          with zipfile.ZipFile(out_aar, "r") as aar:
+              if aar.testzip() is not None:
+                  sys.exit("Corrupt deterministic AAR")
+              so_entries = {n for n in aar.namelist() if n.endswith(".so")}
+              if so_entries != expected_libs:
+                  sys.exit(f"Unexpected .so inventory: {sorted(so_entries)}")
+
+              for lib in sorted(expected_libs):
+                  data = aar.read(lib)
+                  if any(fp in data for fp in forbidden_paths):
+                      sys.exit(f"Build path leaked into {lib}")
+                  with tempfile.NamedTemporaryFile() as tmp:
+                      tmp.write(data)
+                      tmp.flush()
+                      phdrs = subprocess.check_output(["readelf", "-lW", tmp.name], text=True)
+                      alignments = [
+                          int(line.split()[-1], 16)
+                          for line in phdrs.splitlines()
+                          if line.strip().startswith("LOAD ")
+                      ]
+                      if not alignments or min(alignments) < 16384:
+                          sys.exit(f"ELF LOAD alignment < 16384 in {lib}: {alignments}")
+                      syms = subprocess.check_output(["readelf", "-Ws", tmp.name], text=True)
+                      missing_syms = [s for s in sorted(expected_snapshot_syms) if s not in syms]
+                      if missing_syms:
+                          sys.exit(f"Missing SQLite snapshot symbols in {lib}: {missing_syms}")
+                      print(f"VERIFIED {lib}: LOAD min alignment = {min(alignments)} bytes (>= 16384), snapshot APIs exported")
+          PY
+
+          (
+            cd dist
+            sha256sum "sqlcipher-android-${SQLCIPHER_VERSION}.aar" > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+
+      - name: Upload deterministic SQLCipher AAR and SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqlcipher-android-4.10.0-aar
+          path: |
+            dist/sqlcipher-android-4.10.0.aar
+            dist/SHA256SUMS
+          retention-days: 90

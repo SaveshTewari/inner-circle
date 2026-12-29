@@ -1,0 +1,51 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // Path pins both accounts. Neither can substitute the other under an existing mailbox.
+    match /accounts/{one}/peers/{two}/pairs/{box} {
+      function member() {
+        return request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous'
+          && one.matches('[A-Za-z0-9_-]{1,128}') && two.matches('[A-Za-z0-9_-]{1,128}')
+          && one != two && box.matches('[0-9a-f]{64}')
+          && request.auth.uid in [one, two];
+      }
+      function side() {
+        return request.auth.uid == one ? '1' : '2';
+      }
+      function stateIs(value) {
+        return request.resource.data.keys().hasOnly(['state']) && request.resource.data.state == value;
+      }
+      allow get: if member();
+      allow create: if member() && (stateIs(side()) || stateIs('revoked'));
+      allow update: if member() && (stateIs('revoked') ||
+        (resource.data.state in ['1','2'] && resource.data.state != side() && stateIs('active')));
+
+      match /inboxes/{recipient}/items/{id} {
+        function active() {
+          return member() && recipient in ['1', '2'] &&
+            get(/databases/$(db)/documents/accounts/$(one)/peers/$(two)/pairs/$(box)).data.state == 'active';
+        }
+        function receive() {
+          return active() && recipient == side();
+        }
+        function valid() {
+          let e = request.resource.data;
+          return id.matches('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+            && e.keys().hasOnly(['version','created','payload'])
+            && e.version is int && e.version == 1 && e.created is int && e.created > 0
+            && e.created < 9223372036854775807
+            && e.payload is bytes && e.payload.size() >= 2 && e.payload.size() <= 49152;
+        }
+        allow create: if active() && recipient != side() && valid();
+        // Lost response. An identical re-send may succeed, never a changed field.
+        allow update: if active() && recipient != side() && request.resource.data == resource.data;
+        allow get, delete: if receive();
+        allow list: if receive() && request.query.limit > 0 && request.query.limit <= 16
+          && request.query.get('offset', 0) == 0;
+      }
+    }
+    match /{other=**} {
+      allow read, write: if false;
+    }
+  }
+}

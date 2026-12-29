@@ -1,0 +1,117 @@
+<resources>
+    <string name="app_name">Inner Circle</string>
+    <string name="app_tagline">Communication without social obligation.</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">Welcome to Inner Circle</string>
+    <string name="onboarding_subtitle">Stay connected to the people who matter, without the noise.</string>
+    <string name="onboarding_name_label">Your name</string>
+    <string name="onboarding_name_placeholder">Enter how close contacts know you</string>
+    <string name="onboarding_name_helper">Stored locally on this device. Never a login or public username.</string>
+    <string name="onboarding_get_started">Get Started</string>
+    <string name="onboarding_privacy_note">No phone number, email, contacts access, or account required. A random local device identifier is created on-device and protected by Android Keystore.</string>
+    <string name="onboarding_error_empty_name">Please enter a display name.</string>
+    <string name="onboarding_error_name_too_long">Display name must be 40 characters or fewer.</string>
+
+    <!-- Main Conversations -->
+    <string name="conversations_empty_title">Your circle starts here.</string>
+    <string name="conversations_empty_subtitle">Add someone you trust to begin a private conversation.</string>
+    <string name="action_add_connection">Add Connection</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_navigate_back">Navigate back</string>
+    <string name="badge_local_sandbox">Local Sandbox</string>
+    <string name="conversation_no_messages_yet">No messages yet</string>
+    <plurals name="conversation_unread_cd">
+        <item quantity="one">%1$d unread local message</item>
+        <item quantity="other">%1$d unread local messages</item>
+    </plurals>
+
+    <!-- Conversation Thread -->
+    <string name="chat_local_only_subtitle">Stored locally on this device only</string>
+    <string name="chat_delivery_subtitle">Offline preview · No delivery</string>
+    <string name="chat_sandbox_banner">Local Testing Sandbox (Stage 1) — Messages stay on this device and are never transmitted over any network.</string>
+    <string name="chat_input_placeholder">Write a message</string>
+    <string name="chat_send_cd">Send local message</string>
+    <string name="chat_message_options_cd">Message actions</string>
+    <string name="chat_action_copy">Copy message</string>
+    <string name="chat_action_delete">Delete locally</string>
+    <string name="chat_copied_snackbar">Message copied to sensitive clipboard</string>
+    <string name="chat_deleted_snackbar">Message deleted from this device</string>
+    <string name="chat_delete_dialog_title">Delete message locally?</string>
+    <string name="chat_delete_dialog_body">This removes the message from this device\'s encrypted database. This action cannot be undone.</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_save">Save</string>
+    <string name="action_clear">Clear</string>
+    <string name="chat_empty_thread_title">Private local thread</string>
+    <string name="chat_empty_thread_subtitle">Messages written here are encrypted in this device\'s local database. Remote delivery is disabled in this preview.</string>
+    <string name="state_local_only">Local only</string>
+    <string name="state_pending">Pending</string>
+    <string name="state_sent_to_service">Sent to service</string>
+    <string name="state_delivered">Delivered</string>
+    <string name="state_failed">Failed</string>
+    <string name="state_retry_required">Retry required</string>
+
+    <!-- Add Connection (Stage 2 Preview) -->
+    <string name="connections_title">Add Connection</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_profile">Profile</string>
+    <string name="settings_display_name">Display name</string>
+    <string name="settings_display_name_edit_title">Edit display name</string>
+    <string name="settings_local_identity">Local application identity</string>
+    <string name="settings_local_identity_unverified">Local vault identifier. Use Add Connection for pairing fingerprints.</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="theme_system">System default</string>
+    <string name="theme_dark">Dark mode</string>
+    <string name="theme_light">Light mode</string>
+    <string name="theme_amoled">AMOLED dark mode</string>
+    <string name="settings_section_notifications">Notifications</string>
+    <string name="settings_notifications_stage_note">Alerts say “New message.” Names and message text stay hidden. This offline preview cannot receive remote messages or push alerts.</string>
+    <string name="settings_notifications_enabled">Message notifications</string>
+    <string name="settings_notifications_sound">Notification sound</string>
+    <string name="settings_android_notifications">Android notification settings</string>
+    <string name="channel_messages">Messages</string>
+    <string name="channel_silent">Silent messages</string>
+
+    <string name="settings_section_privacy">Privacy and Security</string>
+    <string name="settings_security_status_title">Security status</string>
+    <string name="settings_identity_fingerprint_title">Encryption identity fingerprint</string>
+    <string name="settings_identity_fingerprint_subtitle">Planned for Stage 3 — safety numbers and key fingerprints.</string>
+    <string name="settings_app_lock_title">Application lock</string>
+    <string name="settings_app_lock_subtitle">Planned for a future stage — biometric or PIN unlock.</string>
+    <string name="settings_clear_conversations_title">Clear local conversations</string>
+    <string name="settings_clear_conversations_subtitle">Permanently delete all local threads and messages from this device.</string>
+    <string name="settings_clear_dialog_title">Clear all local conversations?</string>
+    <string name="settings_clear_dialog_body">This permanently removes every conversation and message stored in this device\'s encrypted database. Your local profile and theme settings will be kept.</string>
+    <string name="settings_cleared_snackbar">All local conversations cleared</string>
+    <string name="settings_section_sandbox">Local Testing Sandbox (Stage 1 Debug Only)</string>
+    <string name="settings_sandbox_toggle_title">Enable local sandbox conversation</string>
+    <string name="settings_sandbox_toggle_subtitle">Creates an isolated, device-only conversation so you can inspect the messaging interface without simulating remote connections.</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_about_version">Version</string>
+    <string name="settings_about_build">Build</string>
+    <string name="settings_about_stage">Development stage</string>
+    <string name="settings_about_philosophy">Privacy philosophy</string>
+    <string name="settings_about_licences">Open-source licences</string>
+    <string name="licences_title">Open-Source Licences</string>
+    <string name="licences_action">Licence &amp; free source</string>
+    <string name="licences_app">Inner Circle %1$s (%2$d)</string>
+    <string name="licences_copyright">Copyright © 2026 Inner Circle contributors</string>
+    <string name="licences_grant">You may copy, modify and redistribute Inner Circle under the GNU Affero General Public License, version 3 only.</string>
+    <string name="licences_warranty">This program comes without warranty to the extent permitted by law.</string>
+    <string name="licences_view">View the full licence</string>
+    <string name="licences_full_title">GNU AGPLv3</string>
+    <string name="licences_source">Free source code for Inner Circle %1$s (%2$d) and all participating versions</string>
+    <string name="licences_offline">The source is held offline. Downloads are unavailable and peer delivery is on hold.</string>
+    <string name="licences_download">Download the complete source code at no charge, including the versions your contacts use.</string>
+    <string name="licences_open">Open source downloads in browser</string>
+    <string name="licences_no_browser">Could not open the link. Use the address above in a browser.</string>
+    <string name="licences_package">See the source package for build and installation instructions and third-party notices.</string>
+
+    <!-- Vault Fail-Closed Screen -->
+    <string name="vault_error_title">Encrypted Storage Unavailable</string>
+    <string name="vault_error_body">Inner Circle could not open its encrypted local database safely. To protect your privacy, the app failed closed and did not fall back to unencrypted storage or erase existing data.</string>
+    <string name="vault_error_retry">Retry Vault Unlock</string>
+</resources>

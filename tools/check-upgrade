@@ -1,0 +1,70 @@
+#!/bin/bash
+# Verify the disposable test upgrade pair locally. No device operations.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+export JAVA_HOME="${JAVA_HOME:-$root/.local-toolchain/jdk21}"
+export PATH="$JAVA_HOME/bin:${ANDROID_HOME:-$root/.local-toolchain/sdk}/build-tools/36.0.0:$PATH"
+
+pkg="${IC_VAULT_VERIFICATION_PKG:-${IC_APP_ID:-com.innercircle.app}.vaultverification}"
+expected_cert="${IC_TEST_CERT_SHA256:-}"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --package|--app-id)
+            [[ $# -ge 2 ]] || { echo "Missing value for $1" >&2; exit 2; }
+            pkg="$2"
+            shift 2
+            ;;
+        --cert)
+            [[ $# -ge 2 ]] || { echo "Missing value for --cert" >&2; exit 2; }
+            expected_cert="$2"
+            shift 2
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+old=${1:?Supply Stage 1B verification APK}
+new=${2:?Supply Stage 2 verification APK}
+runner=${3:?Supply Stage 2 instrumentation APK}
+if [[ $# -ge 4 && -z "$expected_cert" ]]; then
+    expected_cert="$4"
+fi
+expected_cert="${expected_cert,,}"
+if [[ -n "$expected_cert" ]]; then
+    [[ $expected_cert =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid expected cert SHA-256" >&2; exit 2; }
+fi
+
+observed_cert=""
+for apk in "$old" "$new" "$runner"; do
+    info=$(apksigner verify --print-certs "$apk")
+    digest=$(printf '%s\n' "$info" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}')
+    [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "Missing signer digest for $apk" >&2; exit 1; }
+    if [[ -n "$expected_cert" ]]; then
+        test "$digest" = "$expected_cert"
+    elif [[ -z "$observed_cert" ]]; then
+        observed_cert="$digest"
+    else
+        test "$digest" = "$observed_cert"
+    fi
+    zipalign -c -P 16 4 "$apk"
+done
+before=$(aapt dump badging "$old")
+[[ "$before" == "package: name='$pkg' versionCode='1' versionName='0.1.0'"* ]]
+[[ "$before" != *android.permission.INTERNET* ]]
+testinfo=$(aapt dump badging "$runner")
+[[ "$testinfo" == "package: name='$pkg.test' "* ]]
+target=$(aapt dump xmltree "$runner" AndroidManifest.xml)
+grep -F 'android:targetPackage' <<< "$target" | grep -F "\"$pkg\""
+"$root/tools/check-apk" "$new" "$pkg"
+echo "Verified isolated v1 to v2 APK identities and test target. Device upgrade pending."

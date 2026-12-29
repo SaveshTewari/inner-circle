@@ -1,0 +1,7 @@
+<resources>
+    <string name="chat_delivery_subtitle">Local emulator · Pull delivery</string>
+    <string name="chat_empty_thread_title">Private test thread</string>
+    <string name="chat_empty_thread_subtitle">Use synthetic text only. Delivery requires signed account codes on both devices. The inviter sends first.</string>
+    <string name="chat_send_cd">Queue encrypted message</string>
+    <string name="settings_notifications_stage_note">Alerts say “New message.” Names and message text stay hidden. Reopen to check for messages. There is no push delivery.</string>
+</resources>

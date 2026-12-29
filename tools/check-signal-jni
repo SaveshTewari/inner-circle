@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Check the actual minified APK, since host unit tests never exercise R8."""
+import re
+import subprocess
+import sys
+import zipfile
+
+owner = "Lorg/signal/libsignal/internal/NativeHandleGuard$Owner;"
+callbacks = {
+    "SessionStore": ("loadSession", "(J)"),
+    "IdentityKeyStore": ("getIdentityKey", "(J)"),
+    "PreKeyStore": ("loadPreKey", "(I)"),
+    "SignedPreKeyStore": ("loadSignedPreKey", "(I)"),
+    "KyberPreKeyStore": ("loadKyberPreKey", "(I)"),
+}
+
+def check(apk):
+    dex = subprocess.check_output(["dexdump", apk], text=True, errors="replace")
+    sections = re.split(r"Class descriptor\s*: '([^']+)'", dex)
+    classes = dict(zip(sections[1::2], sections[2::2]))
+    errors = []
+    with zipfile.ZipFile(apk) as archive:
+        libs = [n for n in archive.namelist() if n.endswith("/libsignal_jni.so")]
+        if not libs:
+            errors.append("missing libsignal_jni")
+        for store, (method, args) in callbacks.items():
+            cls = "Lorg/signal/libsignal/protocol/state/internal/" + store + ";"
+            found = re.search(r"name\s*: '" + method + r"'\s+type\s*: '([^']+)'", classes.get(cls, ""))
+            actual = found[1] if found else "missing"
+            if actual != args + owner:
+                errors.append(method + " " + actual)
+        for lib in libs:
+            binary = archive.read(lib)
+            for args in ("(J)", "(I)"):
+                if (args + owner).encode() not in binary:
+                    errors.append(lib + " unexpected JNI ABI")
+    print(apk, "FAIL " + ", ".join(errors) if errors else "PASS store callbacks")
+    return bool(errors)
+
+if __name__ == "__main__":
+    if not sys.argv[1:]:
+        sys.exit("Usage: check-signal-jni APK ... (dexdump on PATH)")
+    sys.exit(int(any([check(apk) for apk in sys.argv[1:]])))
