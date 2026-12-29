@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** WorkManager receives no user data, route, token, message or key. */
 internal object SyncWork {
+    const val PERIODIC = "message-periodic"
     const val EVENT = "message-sync"
     private const val DEADLINE = "message-retry"
     private val scheduling = Mutex()
@@ -23,11 +24,22 @@ internal object SyncWork {
         .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, WorkRequest.MIN_BACKOFF_MILLIS, TimeUnit.MILLISECONDS)
         .build()
 
-    // Keep one pending pass. A wake during the last transaction needs a successor.
-    suspend fun wake(context: Context) = withContext(Dispatchers.IO) {
+    fun schedulePeriodic(context: Context) = WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+        PERIODIC, ExistingPeriodicWorkPolicy.KEEP,
+        PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+            .setInitialDelay(15, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+            .build(),
+    )
+
+    // A real event during the last transaction needs a successor. A poll can skip a busy pass.
+    suspend fun wake(context: Context, poll: Boolean = false) = withContext(Dispatchers.IO) {
         scheduling.withLock {
             val manager = WorkManager.getInstance(context)
             val jobs = manager.getWorkInfosForUniqueWork(EVENT).get()
+            if (poll && (jobs.any { it.state == WorkInfo.State.RUNNING } ||
+                manager.getWorkInfosForUniqueWork(PERIODIC).get().any { it.state == WorkInfo.State.RUNNING })) return@withLock
             if (jobs.none { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }) {
                 manager.enqueueUniqueWork(EVENT, ExistingWorkPolicy.APPEND_OR_REPLACE, request()).result.get()
             }

@@ -61,14 +61,17 @@ open class InnerCircleApplication : Application(), Configuration.Provider {
 
     internal fun requestSync() {
         if (transportFactory == null) return
-        appScope.launch {
-            try {
-                SyncWork.wake(this@InnerCircleApplication)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // The next foreground start will rediscover the encrypted queue.
-            }
+        appScope.launch { scheduleSync(poll = false) }
+    }
+
+    internal suspend fun scheduleSync(poll: Boolean) {
+        try {
+            if (poll && deliveryAccount?.enrolled() != true) return
+            SyncWork.wake(this, poll)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The next trigger will rediscover the encrypted queue.
         }
     }
 

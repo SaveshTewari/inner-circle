@@ -10,6 +10,8 @@ import com.example.domain.model.AppSettings
 import com.example.messaging.*
 import com.example.pairing.PairingCoordinator
 import com.example.pairing.peerId
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -25,6 +27,29 @@ class SyncTestApplication : InnerCircleApplication() {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = SyncTestApplication::class)
 class SyncWorkerTest {
+    @Test fun periodicWorkIsUniqueAndPollsCoalesceWithEvents() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<SyncTestApplication>()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app)
+        val manager = WorkManager.getInstance(app)
+        try {
+            fun periodic() = manager.getWorkInfosForUniqueWork(SyncWork.PERIODIC).get().single()
+            SyncWork.schedulePeriodic(app).result.get()
+            val job = periodic()
+            assertEquals(900_000L, job.periodicityInfo?.repeatIntervalMillis)
+            assertEquals(NetworkType.CONNECTED, job.constraints.requiredNetworkType)
+            SyncWork.schedulePeriodic(app).result.get()
+            assertEquals(job.id, periodic().id)
+            coroutineScope {
+                repeat(4) { launch { SyncWork.wake(app, poll = true) } }
+                launch { SyncWork.wake(app) }
+            }
+            val event = manager.getWorkInfosForUniqueWork(SyncWork.EVENT).get().single()
+            assertEquals(WorkInfo.State.ENQUEUED, event.state)
+        } finally {
+            WorkManagerTestInitHelper.closeWorkDatabase()
+        }
+    }
+
     @Test fun constrainedWorkCoalescesAndWorkerRetriesWithoutInputData() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<SyncTestApplication>()
         WorkManagerTestInitHelper.initializeTestWorkManager(app)

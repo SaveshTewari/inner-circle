@@ -36,8 +36,8 @@ class ProductionEndpointsTest {
             assertEquals(it, BuildConfig.APPLICATION_ID)
         }
         assertFalse(BuildConfig.DEBUG || BuildConfig.ENABLE_LOCAL_SANDBOX)
-        assertEquals(12, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.1", BuildConfig.VERSION_NAME)
+        assertEquals(13, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.2", BuildConfig.VERSION_NAME)
         if (PROJECT != "DISABLED") {
             assertEquals(BuildConfig.FIREBASE_PROJECT, PROJECT)
             assertTrue(BuildConfig.FIREBASE_PROJECT.matches(Regex("[a-z][a-z0-9-]{4,28}[a-z0-9]")))

@@ -48,7 +48,7 @@ export IC_APP_ID="$app_id"
 [[ -f "$IC_CLIENT_FILE" && ! -L "$IC_CLIENT_FILE" && -O "$IC_CLIENT_FILE" &&
    $(stat -c %a "$IC_CLIENT_FILE") == 600 ]] || { echo "Check private client file" >&2; exit 1; }
 
-work="$root/build-outputs/1.0.1-12/candidate-work"
+work="$root/build-outputs/1.0.2-13/candidate-work"
 mkdir -p "$(dirname "$work")"
 mkdir -m 700 "$work"
 git rev-parse HEAD > "$work/REVISION"

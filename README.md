@@ -4,7 +4,7 @@
 
 Inner Circle is a strictly private, invitation-only native Android messaging application designed exclusively for calm, lightweight text communication between close friends and family members — without requiring a SIM card, telephone number, email address, contacts access, or social media account.
 
-- **Version 1** Production source targets 1.0.1 (12). Private one-to-one text only.
+- **Version 1** Production source targets 1.0.2 (13). Private one-to-one text only.
 - **Licence & source** Covered under the **GNU Affero General Public License, version 3 only** (AGPLv3) with matching source and build instructions in [source and notices](release/SOURCE.md) and [transport and limits](firebase/README.md). Production transport remains opt-in and disabled by default; separate operator configuration and activation are required.
 - **Platform:** Native Android (Kotlin, Jetpack Compose, Material 3)
 - **Compatibility:** Android 7.0+ (`minSdk = 24`, targeting Android 8.0+ / API 26–36, 16 KiB alignment in the arm64-v8a and x86_64 preview)

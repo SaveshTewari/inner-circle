@@ -29,7 +29,7 @@ done
 
 apk=${1:?Supply APK path}
 expected=${2:?Supply expected package ID}
-if [[ ${3:-} == 12 && ( ${4:-} == --unsigned || ${4:-} == --candidate-unsigned ) ]]; then
+if [[ ${3:-} == 13 && ( ${4:-} == --unsigned || ${4:-} == --candidate-unsigned ) ]]; then
     if apksigner verify "$apk" >/dev/null 2>&1; then echo "Expected unsigned input"; exit 1; fi
 else
     apksigner verify --verbose --print-certs "$apk"
@@ -41,7 +41,7 @@ import os, re, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 apk, package, version, root, mode = sys.argv[1:]
 root = Path(root)
-production = version == "12"
+production = version == "13"
 locked = mode in ("--candidate", "--candidate-unsigned")
 expected_app_id = os.environ.get("IC_APP_ID", "").strip()
 preview_cert = os.environ.get("IC_PREVIEW_CERT_SHA256", "").strip().lower()
@@ -49,14 +49,14 @@ pkg_pattern = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$")
 if not pkg_pattern.fullmatch(package):
     sys.exit("Invalid package ID")
 if (locked or mode == "--live") and not production:
-    sys.exit("Expected the code 12 successor")
+    sys.exit("Expected the code 13 successor")
 if production:
     if expected_app_id and package != expected_app_id:
         sys.exit("Wrong production package")
     if package.endswith((".firebaselocal", ".pairingpreview", ".vaultverification")):
         sys.exit("Production package cannot use a test suffix")
-name = "1.0.1" if production else "1.0.0-rc01" if version == "9" else f"0.{version}.0"
-if version not in ("2", "3", "4", "9", "12"):
+name = "1.0.2" if production else "1.0.0-rc01" if version == "9" else f"0.{version}.0"
+if version not in ("2", "3", "4", "9", "13"):
     sys.exit("Unexpected stage")
 manifest = subprocess.check_output(["aapt", "dump", "badging", apk], text=True)
 print(manifest.splitlines()[0])
@@ -133,7 +133,7 @@ with zipfile.ZipFile(apk) as archive:
     libs = [i for i in archive.infolist() if i.filename.endswith(".so")]
     if not any(i.filename.endswith("libsqlcipher.so") for i in libs):
         sys.exit("Missing SQLCipher")
-    if version in ("3", "4", "9", "12"):
+    if version in ("3", "4", "9", "13"):
         abis = {i.filename.split("/")[1] for i in libs if i.filename.endswith("/libsqlcipher.so")}
         if (version == "9" or production) and {i.filename.split("/")[1] for i in libs} != {"arm64-v8a", "x86_64"}:
             sys.exit("Unexpected ABI coverage")
