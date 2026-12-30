@@ -6,8 +6,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.notifications.AndroidNotifications
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -41,6 +40,29 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private var inboxRequested by mutableStateOf(false)
 
+    override fun onStart() {
+        super.onStart()
+        if (BuildConfig.FIREBASE_ACTIVATED) {
+            try {
+                (application as InnerCircleApplication).startMessaging()
+            } catch (_: IllegalStateException) {
+                // Visibility changed during launch. WorkManager remains available.
+            } catch (_: SecurityException) {
+                // Device policy may forbid starting the service.
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as InnerCircleApplication).syncTiming.resumed.value = true
+    }
+
+    override fun onPause() {
+        (application as InnerCircleApplication).syncTiming.resumed.value = false
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == AndroidNotifications.OPEN_INBOX) inboxRequested = true
@@ -54,14 +76,8 @@ class MainActivity : ComponentActivity() {
         inboxRequested = savedInstanceState == null && intent.action == AndroidNotifications.OPEN_INBOX
         lifecycleScope.launch(Dispatchers.IO) {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                app.listenWhileStarted()
-            }
-        }
-        if (BuildConfig.FIREBASE_ACTIVATED) lifecycleScope.launch(Dispatchers.IO) {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                while (isActive) {
-                    delay(4_000L)
-                    app.scheduleSync(poll = true)
+                app.syncTiming.serviceRunning.collectLatest { running ->
+                    if (!running) app.listenWhileStarted()
                 }
             }
         }

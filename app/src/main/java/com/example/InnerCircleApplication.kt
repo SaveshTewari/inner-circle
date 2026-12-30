@@ -6,6 +6,7 @@ import com.example.messaging.DeliveryAccount
 import com.example.security.MasterKeyProvider
 import com.example.messaging.SyncPass
 import com.example.messaging.SyncWork
+import com.example.messaging.SyncTiming
 import kotlinx.coroutines.CancellationException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -32,6 +33,9 @@ open class InnerCircleApplication : Application(), Configuration.Provider {
 
     // No runtime selector. Offline manifests use this base application.
     internal open val transportFactory: ((AppContainer) -> DeliveryAccount)? = null
+
+    internal val syncTiming = SyncTiming()
+    internal open fun startMessaging() = Unit
 
     internal val deliveryAccount: DeliveryAccount?
         get() = if (transportFactory != null && vaultBootState.value is VaultBootState.Ready) account else null

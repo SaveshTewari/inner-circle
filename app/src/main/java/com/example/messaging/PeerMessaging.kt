@@ -71,7 +71,7 @@ internal class PeerMessaging(
         val id = seal(body, time, false)
         store(id, body, time, true)
         id
-    }
+    }.also { if (it is Success) MessageActivity.record() }
 
     suspend fun receive(envelope: EncryptedEnvelope): Boolean {
         val received = engine.withDelivery(route) {
@@ -129,6 +129,7 @@ internal class PeerMessaging(
         }
         if (received !is Success) return false
         if (received.value) {
+            MessageActivity.record()
             try {
                 val prefs = settings()
                 if (prefs.notificationsEnabled) notify(notifications.formatPrivateNotification(

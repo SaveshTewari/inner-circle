@@ -50,7 +50,7 @@ DEFAULT_PACKAGE = "com.innercircle.app"
 PACKAGE = os.environ.get("IC_APP_ID", "").strip() or DEFAULT_PACKAGE
 BUNDLETOOL = TC / "bundletool-all-1.18.3.jar"
 DISABLED = ROOT / "build-outputs/owner-prep"
-VERSION, CODE = "1.0.2", 13
+VERSION, CODE = "1.0.3", 14
 BASE = f"InnerCircle-{VERSION}"
 TARGET = ROOT / f"build-outputs/{VERSION}-{CODE}"
 INACTIVE = BASE + "-DISABLED"
@@ -112,7 +112,7 @@ def apk_identity(apk, cert):
 def compare(old, new, cert):
     before, after = apk_identity(old, cert), apk_identity(new, cert)
     require(0 < before < after <= 2100000000, "Expected a strictly higher Android release code")
-    require((before, after) == (12, CODE), "Expected the release 12 to successor comparison")
+    require((before, after) == (13, CODE), "Expected the release 13 to successor comparison")
     print(f"{PACKAGE} same signer {cert}, code {before} -> {after}. Static comparison only.")
 
 

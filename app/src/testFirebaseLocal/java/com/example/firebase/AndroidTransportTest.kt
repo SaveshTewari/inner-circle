@@ -92,6 +92,7 @@ class AndroidTransportTest {
             val container = (app.vaultBootState.value as VaultBootState.Ready).container
             val account = requireNotNull(app.deliveryAccount)
             assertTrue(account is AndroidFirebase)
+            val relay = account as AndroidFirebase
             assertTrue(runCatching { account.enrol() }.isFailure)
             assertNull(app.backgroundSync())
             val before = network.networkCallbacks.toSet()
@@ -102,6 +103,7 @@ class AndroidTransportTest {
             assertNull(app.backgroundSync())
             account.enrol()
             assertSame(account, app.backgroundSync())
+            assertEquals(0, relay.activePeerCount())
             val job = WorkManager.getInstance(app).getWorkInfosForUniqueWork(SyncWork.EVENT).get().first()
             assertEquals(NetworkType.CONNECTED, job.constraints.requiredNetworkType)
             assertEquals(setOf(SyncWorker::class.java.name), job.tags)
@@ -124,6 +126,7 @@ class AndroidTransportTest {
             sync.run()
             assertEquals(ListenableWorker.Result.success(), worker())
             assertEquals(Membership.ACTIVE, account.membership(peer))
+            assertEquals(1, relay.activePeerCount())
             val restored = app.transportFactory(container)
             assertTrue(restored.enrolled())
             assertEquals(Membership.ACTIVE, restored.membership(peer))
@@ -136,6 +139,7 @@ class AndroidTransportTest {
             val notifications = app.getSystemService(NotificationManager::class.java)
             val info = manager.activeNetworkInfo
             network.setActiveNetworkInfo(null)
+            assertEquals(0, relay.activePeerCount())
             assertEquals(ListenableWorker.Result.retry(), worker())
             assertTrue(notifications.activeNotifications.isEmpty())
             network.setActiveNetworkInfo(info)
@@ -145,7 +149,21 @@ class AndroidTransportTest {
             assertEquals(ListenableWorker.Result.success(), worker())
             val alert = notifications.activeNotifications.single().notification
             assertEquals("New message.", alert.extras.getString(Notification.EXTRA_TEXT))
-            assertEquals(Notification.VISIBILITY_SECRET, alert.visibility)
+            assertEquals("messages_v2", alert.channelId)
+            val channel = notifications.getNotificationChannel(alert.channelId)
+            assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
+            assertTrue(channel.shouldVibrate())
+            assertEquals(Notification.VISIBILITY_PRIVATE, alert.visibility)
+            val public = requireNotNull(alert.publicVersion)
+            assertEquals("Inner Circle", public.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("New message", public.extras.getString(Notification.EXTRA_TEXT))
+            assertNull(public.contentIntent)
+            for (version in listOf(alert, public)) {
+                assertFalse(version.extras.keySet().any {
+                    val value = version.extras.get(it).toString()
+                    "synthetic private text" in value || route in value || peer in value
+                })
+            }
             assertNull(shadowOf(alert.contentIntent).savedIntent.extras)
             sync.run()
             assertEquals(DELIVERED, remoteDb.messageDao().observeMessagesForConversation(route).first().single().deliveryState)

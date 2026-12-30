@@ -72,6 +72,8 @@
     <string name="settings_notifications_enabled">Message notifications</string>
     <string name="settings_notifications_sound">Notification sound</string>
     <string name="settings_android_notifications">Android notification settings</string>
+    <string name="channel_sync">Background sync</string>
+    <string name="sync_status">Checking for messages</string>
     <string name="channel_messages">Messages</string>
     <string name="channel_silent">Silent messages</string>
 

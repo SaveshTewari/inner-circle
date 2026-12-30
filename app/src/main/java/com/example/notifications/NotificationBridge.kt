@@ -45,7 +45,7 @@ class Stage1DisabledNotificationBridge : NotificationBridge {
         // Ignore legacy sender-only settings, including those read from older previews.
         return PrivateNotificationPayload(
             conversationId = conversationId,
-            title = "Inner Circle",
+            title = GENERIC_TITLE,
             body = DEFAULT_PRIVATE_PREVIEW,
             soundEnabled = soundEnabled,
         )
@@ -58,6 +58,8 @@ class Stage1DisabledNotificationBridge : NotificationBridge {
         Result.failure(UnsupportedOperationException("Push delivery is disabled."))
 
     companion object {
-        const val DEFAULT_PRIVATE_PREVIEW = "New message."
+        const val GENERIC_TITLE = "Inner Circle"
+        const val PUBLIC_PREVIEW = "New message"
+        const val DEFAULT_PRIVATE_PREVIEW = "$PUBLIC_PREVIEW."
     }
 }

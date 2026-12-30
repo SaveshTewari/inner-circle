@@ -1,9 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="merge" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:name=".firebase.ProductionApplication"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/production_network"
-        tools:replace="android:name" />
+        tools:replace="android:name">
+        <service android:name="com.example.firebase.MessagingForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+    </application>
 </manifest>

@@ -13,8 +13,8 @@ val productionMode = providers.gradleProperty("productionMode").orNull
 check(productionMode == null || (!localTransport && productionMode in listOf("prepare", "candidate", "activate")))
 // Code 11 is a historical disabled fixture. Never recreate it from successor sources.
 check(!providers.gradleProperty("productionUpdateProof").isPresent)
-val productionCode = 13
-val productionName = "1.0.2"
+val productionCode = 14
+val productionName = "1.0.3"
 // Public source index. Bind the exact version page only by reviewed source change.
 // Never accept a build flag, a user-supplied URL or an access token.
 val sourceIndex = "https://github.com/SaveshTewari/inner-circle"

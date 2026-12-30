@@ -1,6 +1,6 @@
-# Inner Circle 1.0.2 (13) · source and notices
+# Inner Circle 1.0.3 (14) · source and notices
 
-**Modified 29 December 2026.** Version 1.0.2 adds four-second sync while the app is resumed and a 15-minute background sync schedule for live production. It retains combined-work notices, a full local licence viewer and versioned source information. It also corrects the CameraX source selection and documents the [SQLCipher comparison inputs](SQLCIPHER.md). No successor binary or source package has been issued. Prior builds, disabled fixtures, signatures and owner procedures are historical references only.
+**Modified 30 December 2026.** Version 1.0.3 adds adaptive foreground polling and redacted lock-screen alerts for live production. WorkManager retains a 15-minute fallback schedule. It retains combined-work notices, a full local licence viewer and versioned source information. It also corrects the CameraX source selection and documents the [SQLCipher comparison inputs](SQLCIPHER.md). No successor binary or source package has been issued. Prior builds, disabled fixtures, signatures and owner procedures are historical references only.
 
 ## Application licence for family distribution
 

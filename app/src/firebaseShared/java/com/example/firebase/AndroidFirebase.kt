@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import com.example.messaging.SyncWork
 import com.example.notifications.AndroidNotifications
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 
 internal class AndroidFirebase(
     context: Context,
@@ -75,6 +76,18 @@ internal class AndroidFirebase(
             sync.listen(wake)
         } finally {
             network.unregisterNetworkCallback(callback)
+        }
+    }
+
+    // Estimate poll cost from local, verified routes without querying the relay.
+    suspend fun activePeerCount(): Int = withContext(Dispatchers.IO) {
+        if (network.activeNetwork == null || !enrolled()) return@withContext 0
+        val routes = database.deliveryDao().routes().first().associate { it.peer to it.transcript }
+        if (routes.isEmpty()) return@withContext 0
+        val boxes = session.routes()
+        boxes.keys().asSequence().map { Mailbox(it, boxes.getJSONObject(it)) }.count {
+            it.state == "active" && routes[it.peer] == it.route &&
+                database.signalDao().state(it.peer)?.generation == it.generation
         }
     }
 

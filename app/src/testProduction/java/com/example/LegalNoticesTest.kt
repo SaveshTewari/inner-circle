@@ -74,12 +74,12 @@ class LegalNoticesTest {
             assertNotEquals("DISABLED", BuildConfig.FIREBASE_PROJECT)
         }
         render(2f) { OpenSourceLicencesScreen { fail("Unexpected exit") } }
-        ui.onNodeWithText("Inner Circle 1.0.2 (13)").assertIsDisplayed()
+        ui.onNodeWithText("Inner Circle 1.0.3 (14)").assertIsDisplayed()
         for (text in listOf(
             "Copyright © 2026 Inner Circle contributors",
             "You may copy, modify and redistribute Inner Circle under the GNU Affero General Public License, version 3 only.",
             "This program comes without warranty to the extent permitted by law.",
-            "Free source code for Inner Circle 1.0.2 (13) and all participating versions",
+            "Free source code for Inner Circle 1.0.3 (14) and all participating versions",
             "Download the complete source code at no charge, including the versions your contacts use.",
             BuildConfig.SOURCE_INDEX,
             "Apache Licence 2.0 · BSD terms for libyuv",
@@ -114,7 +114,7 @@ class LegalNoticesTest {
 
     @Test fun browserOnlyReceivesTheDisplayedAddressAfterATap() {
         // Test-only reserved domain and in-memory handler verifying tap-gated URI opening.
-        val address = "https://source.invalid/1.0.2-13/"
+        val address = "https://source.invalid/1.0.3-14/"
         val attempts = mutableListOf<String>()
         val unavailable = object : UriHandler {
             override fun openUri(uri: String) {

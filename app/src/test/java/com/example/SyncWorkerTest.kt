@@ -35,6 +35,7 @@ class SyncWorkerTest {
             fun periodic() = manager.getWorkInfosForUniqueWork(SyncWork.PERIODIC).get().single()
             SyncWork.schedulePeriodic(app).result.get()
             val job = periodic()
+            assertTrue(SyncWork.PERIODIC in job.tags)
             assertEquals(900_000L, job.periodicityInfo?.repeatIntervalMillis)
             assertEquals(NetworkType.CONNECTED, job.constraints.requiredNetworkType)
             SyncWork.schedulePeriodic(app).result.get()

@@ -25,8 +25,10 @@ internal object SyncWork {
         .build()
 
     fun schedulePeriodic(context: Context) = WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-        PERIODIC, ExistingPeriodicWorkPolicy.KEEP,
+        // Update pre-1.0.3 jobs with the periodic tag without resetting their due time.
+        PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
         PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+            .addTag(PERIODIC)
             .setInitialDelay(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
@@ -75,11 +77,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val app = applicationContext as InnerCircleApplication
         try {
             // Yield before the OS job window ends. Cancellation leaves uncommitted work in the vault.
-            val outcome = withTimeoutOrNull(8 * 60_000L) {
-                app.backgroundSync()?.run() ?: SyncOutcome(null, false)
-            }
-            if (outcome != null) SyncWork.next(app, outcome.nextAt)
-            if (outcome == null || outcome.interrupted) retryIfAllowed() else Result.success()
+            withTimeoutOrNull(8 * 60_000L) {
+                val gap = if (SyncWork.PERIODIC in tags) 10_000L else 0L
+                val outcome = app.syncTiming.run(gap) {
+                    app.backgroundSync()?.run()?.also { SyncWork.next(app, it.nextAt) }
+                } ?: return@withTimeoutOrNull Result.success()
+                if (outcome.interrupted) retryIfAllowed() else Result.success()
+            } ?: retryIfAllowed()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
